@@ -39,8 +39,9 @@ def exercise(root):
         return sorted("".join(run["text"] for run in p["editor"]["blocks"][0]["content"])
                       for p in rows)
 
-    other = sp.check_output(["timeout", "8", "xdotool", "search", "--sync",
-                             "--onlyvisible", "--name", "^Other app$"]).splitlines()[0]
+    other = wait_for(lambda: sp.run(
+        ["xdotool", "search", "--onlyvisible", "--name", "^Other app$"],
+        stdout=sp.PIPE, check=False).stdout.splitlines())[0]
     expected = []
     for i in range(10):
         if i < 9:

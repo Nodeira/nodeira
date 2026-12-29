@@ -139,7 +139,8 @@ async function exercise(browser) {
     key("ctrl+l");
     await wait(500);
     key("ctrl+a");
-    x("type","--clearmodifiers","--delay","35",file);
+    execFileSync("xclip",["-selection","clipboard"],{input:file,stdio:["pipe","ignore","ignore"]});
+    key("ctrl+v");
     // GTK resolves the path asynchronously. Return can initially accept
     // a completion without submitting the chooser.
     await wait(1000);
@@ -149,6 +150,7 @@ async function exercise(browser) {
     await until(()=>x("getactivewindow"),id=>id!==chooser,"File chooser closed");
     await focus("entry","Local Markdown editor");
   } catch (error) {
+    console.error(execFileSync("/usr/bin/python3",["ops/browser-focus.py","--chooser"],{encoding:"utf8"}));
     console.error("File selection",x("getactivewindow","getwindowname"),
       await page.evaluate(()=>[document.activeElement.id,document.hasFocus(),
         document.querySelector("#mdName").textContent,document.querySelector("#mdNotice").textContent]));

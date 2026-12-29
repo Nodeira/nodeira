@@ -14,6 +14,8 @@ def focus(node, alert=""):
         role = "button"
     if role == "alert":
         alert = node.get_name()
+    if chooser and role in ("entry", "text") and node.get_state_set().contains(Atspi.StateType.SHOWING):
+        yield [role, node.get_name(), node.get_text(0, -1)]
     if native and role == "status bar":
         yield [role, node.get_name(), alert]
     if node.get_state_set().contains(Atspi.StateType.FOCUSED):
@@ -23,7 +25,8 @@ def focus(node, alert=""):
 
 
 native = sys.argv[1:] == ["--desktop"]
+chooser = sys.argv[1:] == ["--chooser"]
 desktop = Atspi.get_desktop(0)
 apps = (desktop.get_child_at_index(i) for i in range(desktop.get_child_count()))
-target = "nodeira-desktop" if native else "Chrom"
+target = "" if chooser else "nodeira-desktop" if native else "Chrom"
 print(json.dumps([item for app in apps if target in app.get_name() for item in focus(app)]))
