@@ -9,6 +9,9 @@ from gi.repository import Atspi
 
 def focus(node, alert=""):
     role = node.get_role_name()
+    # AT-SPI versions use both "push button" and "button" for PUSH_BUTTON.
+    if role == "push button":
+        role = "button"
     if role == "alert":
         alert = node.get_name()
     if native and role == "status bar":
