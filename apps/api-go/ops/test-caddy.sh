@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 umask 077
 tmp=$(mktemp -d)
 project="nodeira-caddy-$(openssl rand -hex 6)"
-export NODEIRA_PUBLIC_HOST=notes.example.org NODEIRA_EXPORT_DIRECTORY="$tmp/output"
+export NODEIRA_PUBLIC_HOST=notes.example.org NODEIRA_DATA_ROOT="$tmp/output" NODEIRA_CONTAINER_PREFIX="$project"
 export NODEIRA_IMAGE="${NODEIRA_TEST_IMAGE:-nodeira-sync:$project}"
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)" NODEIRA_APP_PASSWORD="$(openssl rand -hex 32)"
 export NODEIRA_SYNC_TOKEN="$(openssl rand -hex 32)" NODEIRA_DOWNLOAD_TOKEN="$(openssl rand -hex 32)"

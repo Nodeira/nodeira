@@ -23,7 +23,7 @@ Architecture: $arch
 Maintainer: Nodeira contributors <noreply@users.noreply.github.com>
 Section: editors
 Priority: optional
-Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libgl1, libegl1, libx11-6, libxkbcommon0, libwayland-client0, libxcursor1, libxrandr2, libxi6
+Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libgl1, libegl1, libx11-6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcursor1, libxrandr2, libxi6
 Recommends: poppler-utils, xdg-desktop-portal
 Description: Native Nodeira block editor with personal vault sync
 CONTROL

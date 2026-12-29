@@ -53,16 +53,6 @@ jobs:
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked --workspace --all-targets -- -D warnings
           cargo +stable test --locked --workspace
-      - name: Package Linux desktop
-        run: bash apps/desktop-rs/packaging/linux.sh
-      - name: Verify packaged desktop capture from another application
-        working-directory: apps/desktop-rs
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox x11-utils desktop-file-utils libgl1-mesa-dri libegl1
-          packages=(target/deliverables/nodeira-notes_*_amd64.deb)
-          test "${#packages[@]}" -eq 1
-          python3 test-capture.py "${packages[0]}"
       - uses: actions/setup-go@v5
         with:
           go-version-file: apps/api-go/go.mod
@@ -125,6 +115,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Package Linux desktop
+        run: bash apps/desktop-rs/packaging/linux.sh
+      - name: Verify packaged desktop capture from another application
+        working-directory: apps/desktop-rs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox x11-utils desktop-file-utils libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+          packages=(target/deliverables/nodeira-notes_*_amd64.deb)
+          test "${#packages[@]}" -eq 1
+          python3 test-capture.py "${packages[0]}"
+
   android-notes:
     runs-on: ubuntu-latest
     steps:
@@ -150,7 +158,7 @@ jobs:
 
   publish-sync:
     if: github.event_name == 'push' && github.ref == 'refs/heads/native-check/public-caddy' && github.repository == 'Nodeira/nodeira'
-    needs: [document, android-notes]
+    needs: [document, desktop-package, android-notes]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

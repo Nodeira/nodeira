@@ -90,9 +90,12 @@ class Notebook(private val app: Application) {
 
     fun exportRecovery(uri: Uri) {
         if (!recoveryStatus.compareAndSet(null, RecoveryStatus("Saving recovery copy…", false))) return
-        val snapshot = state.value
         scope.launch {
             recoveryStatus.value = RecoveryStatus(try {
+                // The picker can return to a new process before the replica has loaded.
+                loaded.await()
+                require(ready.value)
+                val snapshot = state.value
                 val missing = requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use {
                     snapshot.writeRecovery(it, assets)
                 }

@@ -15,7 +15,7 @@ android {
         manifestPlaceholders["appLabel"] = "Nodeira Notes"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
+        versionCode = 16
         versionName = "0.9.2"
     }
     signingConfigs {
