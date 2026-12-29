@@ -134,11 +134,26 @@ async function exercise(browser) {
     key("Escape");
   await focus("button","Open original");
   await picker();
-  key("ctrl+l");
-  await wait(200);
-  x("type","--delay","5",file);
-  key("Return");
-  await focus("entry","Local Markdown editor");
+  const chooser = x("getactivewindow");
+  try {
+    key("ctrl+l");
+    await wait(500);
+    key("ctrl+a");
+    x("type","--clearmodifiers","--delay","35",file);
+    // GTK resolves the path asynchronously. Return can initially accept
+    // a completion without submitting the chooser.
+    await wait(1000);
+    key("Return");
+    await wait(1200);
+    if (x("getactivewindow")===chooser) key("Return");
+    await until(()=>x("getactivewindow"),id=>id!==chooser,"File chooser closed");
+    await focus("entry","Local Markdown editor");
+  } catch (error) {
+    console.error("File selection",x("getactivewindow","getwindowname"),
+      await page.evaluate(()=>[document.activeElement.id,document.hasFocus(),
+        document.querySelector("#mdName").textContent,document.querySelector("#mdNotice").textContent]));
+    throw error;
+  }
   const source = page.locator("#mdText");
   assert.equal(await source.inputValue(),"# Original\n");
   await source.fill("A draft\n");
