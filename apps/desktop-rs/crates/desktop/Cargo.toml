@@ -1,0 +1,33 @@
+[package]
+name = "nodeira-desktop"
+version = "0.9.2"
+edition = "2024"
+publish = false
+
+[dependencies]
+semver = "1"
+nodeira-document = { path = "../document" }
+unicode-segmentation = "1"
+craft-ui-widgets = { git = "https://github.com/storytold/craft-libs.git", rev = "48ffd92c9241587d1d43e345fca20ceb39cca8d7" }
+craft-ui-contract = { git = "https://github.com/storytold/craft-libs.git", rev = "48ffd92c9241587d1d43e345fca20ceb39cca8d7", features = ["system_fonts"] }
+craft-window = { git = "https://github.com/storytold/craft-libs.git", rev = "48ffd92c9241587d1d43e345fca20ceb39cca8d7" }
+craft-behavior = { git = "https://github.com/storytold/craft-libs.git", rev = "48ffd92c9241587d1d43e345fca20ceb39cca8d7" }
+eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "clipboard", "accesskit"] }
+# Render color emoji from Craft's system font provider.
+epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
+craft-theme = { git = "https://github.com/storytold/craft-libs.git", rev = "48ffd92c9241587d1d43e345fca20ceb39cca8d7" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+dirs = "7"
+rusqlite = { version = "0.37", features = ["bundled"] }
+image = { version = "0.25", default-features = false, features = ["png","jpeg","webp","gif","bmp"] }
+rfd = "0.17"
+jiff = "1"
+tempfile = "3"
+pulldown-cmark = { version = "0.13", default-features = false }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+uuid = { version = "1", features = ["v5"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }

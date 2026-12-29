@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+umask 077
+config="${XDG_CONFIG_HOME:-$HOME/.config}/nodeira-notes/nodeira-device.json"
+if [ "${NODEIRA_OFFLINE:-}" = 1 ]; then
+    unset NODEIRA_DEVICE_FILE NODEIRA_SYNC_TOKEN NODEIRA_SYNC_URL
+elif [ -z "${NODEIRA_DEVICE_FILE:-}" ] && [ -z "${NODEIRA_SYNC_TOKEN:-}" ] && [ -f "$config" ]; then
+    export NODEIRA_DEVICE_FILE="$config"
+fi
+if [ -z "${NODEIRA_PROFILE:-}" ]; then
+    root="${XDG_DATA_HOME:-$HOME/.local/share}/nodeira-notes"
+    if [ -n "${NODEIRA_DEVICE_FILE:-}${NODEIRA_SYNC_TOKEN:-}" ]; then
+        export NODEIRA_PROFILE="$root/paired"
+    else
+        export NODEIRA_PROFILE="$root/local"
+    fi
+fi
+exec /usr/lib/nodeira-notes/nodeira-desktop "$@"

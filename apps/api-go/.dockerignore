@@ -1,0 +1,4 @@
+**
+!dist/
+!dist/nodeira-sync
+!ops/volume/private/.keep

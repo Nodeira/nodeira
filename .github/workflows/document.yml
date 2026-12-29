@@ -1,0 +1,181 @@
+name: Native clients and sync
+on:
+  push:
+    # A native-check branch can run the test suite without a PR preview
+    # image or the existing main-branch release jobs.
+    branches: [main, "native-check/**"]
+  pull_request:
+    paths:
+      - "apps/desktop-rs/**"
+      - "apps/api-go/**"
+      - "apps/mobile/**"
+      - "packages/document-spec/**"
+      - "packages/plugin-spec/**"
+      - "scripts/verify-native-image.py"
+      - ".github/workflows/document.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  document:
+    # The pinned Playwright release ships a browser target for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate shared fixtures
+        run: |
+          python -m pip install 'jsonschema[format-nongpl]==4.25.1'
+          python packages/document-spec/check.py
+          python packages/plugin-spec/check.py
+          python -m pip install 'openapi-spec-validator==0.7.2'
+          openapi-spec-validator apps/api-go/openapi.yaml
+      - name: Check Rust engine
+        working-directory: apps/desktop-rs
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+          cargo +stable test --locked --workspace
+      - name: Package Linux desktop
+        run: bash apps/desktop-rs/packaging/linux.sh
+      - name: Verify packaged desktop capture from another application
+        working-directory: apps/desktop-rs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool openbox x11-utils desktop-file-utils libgl1-mesa-dri libegl1
+          packages=(target/deliverables/nodeira-notes_*_amd64.deb)
+          test "${#packages[@]}" -eq 1
+          python3 test-capture.py "${packages[0]}"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api-go/go.mod
+          cache-dependency-path: apps/api-go/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Prepare Android pairing test dependencies
+        working-directory: apps/mobile
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          bash gradlew --no-daemon :notes:testDebugUnitTest
+      - name: Exercise Android pairing and two Rust replicas against PostgreSQL
+        working-directory: apps/api-go
+        env:
+          NODEIRA_TEST_ANDROID: "1"
+          NODEIRA_TEST_DATABASE_URL: postgres://postgres:isolated-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+        run: |
+          test -z "$(gofmt -l *.go)"
+          go vet ./...
+          go test -race -count=1 -v ./...
+      - name: Restore and compare test data
+        env:
+          NODEIRA_DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash apps/api-go/ops/test-backup.sh
+      - name: Recover desktop and Android drafts on a replacement PostgreSQL cluster
+        env:
+          NODEIRA_TEST_ANDROID: "1"
+        run: bash apps/api-go/ops/test-disaster.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Chromium for the browser workspace
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --no-save playwright@1.59.1 axe-core@4.10.3
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          sudo apt-get install -y libnss3-tools at-spi2-core gir1.2-atspi-2.0 python3-gi dbus-daemon libglib2.0-bin
+      - name: Verify Chromium private HTTPS trust and credential rotation
+        working-directory: apps/api-go
+        env:
+          NODEIRA_TEST_BROWSER_TLS: "1"
+          NODEIRA_TEST_DATABASE_URL: postgres://postgres:isolated-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
+        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" go test -race -count=1 -v -run '^TestBrowserPrivateHTTPS$' .
+      - name: Start and restore the Linux production containers
+        working-directory: apps/api-go
+        run: |
+          bash ops/prepare.sh
+          bash ops/test-compose.sh
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" NODEIRA_TEST_WEB=1 NODEIRA_CI_BUNDLE="$RUNNER_TEMP/tested" bash ops/test-registry.sh --from-dist
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/native-check/public-caddy'
+        with:
+          name: verified-sync
+          path: ${{ runner.temp }}/tested/
+          if-no-files-found: error
+          retention-days: 7
+
+  android-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Test Compose client and compile optimized APK
+        working-directory: apps/mobile
+        run: bash gradlew --no-daemon :notes:testDebugUnitTest :notes:assemblePilot :notes:assembleRelease
+      - name: Rehearse encrypted key recovery with disposable Android identities
+        working-directory: apps/mobile
+        run: |
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          python3 -B notes/test-signing-recovery.py notes/build/outputs/apk/release/notes-release-unsigned.apk
+
+  publish-sync:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/native-check/public-caddy' && github.repository == 'Nodeira/nodeira'
+    needs: [document, android-notes]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-sync
+          path: tested
+      - name: Publish the tested Linux image and verify its registry digest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd tested
+          sha256sum -c SHA256SUMS
+          grep -Fxq "revision=$GITHUB_SHA" BUILD
+          image=$(sed -n 's/^image_id=//p' BUILD)
+          version=$(sed -n 's/^desktop_version=//p' BUILD)
+          repo=ghcr.io/nodeira/nodeira-sync
+          tag="$repo:$version-${GITHUB_SHA:0:12}"
+          docker load -i "nodeira-sync-$version.tar.gz"
+          docker tag "$image" "$tag"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$tag" | tee "$RUNNER_TEMP/published"
+          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size:.*$/\1/p' "$RUNNER_TEMP/published")
+          python3 ../scripts/verify-native-image.py . "$repo@$digest"
+          echo "NODEIRA_IMAGE=$repo@$digest" >> "$GITHUB_STEP_SUMMARY"

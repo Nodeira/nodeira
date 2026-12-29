@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Backups · Nodeira</title>
+<link rel="stylesheet" href="/backups.css">
+<script defer src="/backups.js"></script>
+</head>
+<body>
+<header><a href="/"><svg width="30" height="30" viewBox="0 0 44 44" aria-hidden="true"><path fill="#68dbc5" d="M1 22 43 4 16 27Z"/><path fill="#258877" d="M1 22 43 4 14 39Z"/><path fill="#59c8b4" d="M16 27 43 4 30 43Z"/></svg>Nodeira</a><span>/</span>Backups</header>
+<main>
+<article>
+<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+<h1>Download a backup</h1>
+<p>Get the latest verified server export. It includes every synced vault, file, page revision and device record.</p>
+<form action="/backups" method="post" autocomplete="off">
+<label for="token">Backup download token</label>
+<input id="token" name="token" type="password" required maxlength="256" minlength="32" autocomplete="off" placeholder="Enter your separate backup token">
+{{if .}}<p role="alert">{{.}}</p>{{end}}
+<button type="submit">Download backup <span>.tar</span></button>
+</form>
+</article>
+<aside><h2>Before you download</h2>
+<p>The server refreshes this copy every six hours. Sync recent changes and wait for the next export to include them.</p>
+<p>Save the unencrypted archive to private storage. Vigara manages older snapshots.</p></aside>
+</main>
+</body></html>

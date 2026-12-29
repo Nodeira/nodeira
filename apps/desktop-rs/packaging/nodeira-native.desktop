@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Nodeira Notes
+Comment=Write and organize notes in local or paired vaults
+Exec=nodeira-notes
+Icon=nodeira-native
+Terminal=false
+Categories=Office;
+StartupWMClass=nodeira-native
+Keywords=Journal;Notes;Habits;
+Actions=Capture;
+
+[Desktop Action Capture]
+Name=Quick capture
+Exec=nodeira-notes --capture

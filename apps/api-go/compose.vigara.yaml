@@ -1,0 +1,203 @@
+# Independent stack. Supply fresh hex secrets through the encrypted environment.
+name: nodeira-native
+x-locked: &locked
+  image: ${NODEIRA_IMAGE:?Supply the immutable image reference}
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nodeira
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      NODEIRA_APP_PASSWORD: ${NODEIRA_APP_PASSWORD:?}
+    configs:
+      - source: init
+        target: /docker-entrypoint-initdb.d/01-nodeira.sql
+    volumes:
+      - data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${NODEIRA_DB_PORT:-27452}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d nodeira"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    stop_grace_period: 60s
+
+  identity:
+    <<: *locked
+    command: ["provision"]
+    network_mode: none
+    healthcheck: {disable: true}
+    environment:
+      NODEIRA_LISTEN_TLS: ${NODEIRA_LISTEN_TLS:?}
+    volumes:
+      - certificates:/state
+
+  export-directory:
+    image: postgres:17-alpine
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        test ! -L /output/exports
+        mkdir -p /output/exports
+        chown 70:65532 /output/exports
+        chmod 0750 /output/exports
+    volumes:
+      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output"
+
+  sync:
+    <<: *locked
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      export-directory: {condition: service_completed_successfully}
+      db: {condition: service_healthy}
+      identity: {condition: service_completed_successfully}
+    environment:
+      NODEIRA_DATABASE_URL: postgres://nodeira_app:${NODEIRA_APP_PASSWORD:?}@127.0.0.1:${NODEIRA_DB_PORT:-27452}/${NODEIRA_DATABASE_NAME:-nodeira}?sslmode=disable
+      NODEIRA_EXPORT_ROOT: /output/exports
+      NODEIRA_EXPORT_DB: ${NODEIRA_DATABASE_NAME:-nodeira}
+      NODEIRA_DOWNLOAD_TOKEN: ${NODEIRA_DOWNLOAD_TOKEN:?Supply a separate backup download token}
+      NODEIRA_SYNC_TOKEN: ${NODEIRA_SYNC_TOKEN:?}
+      NODEIRA_LOCAL_ADDR: 127.0.0.1:${NODEIRA_LOCAL_PORT:-27451}
+      NODEIRA_LISTEN_TLS: ${NODEIRA_LISTEN_TLS:?}
+      NODEIRA_DESKTOP_RELEASE: "${NODEIRA_DESKTOP_RELEASE:-}"
+      NODEIRA_ANDROID_RELEASE: "${NODEIRA_ANDROID_RELEASE:-}"
+      NODEIRA_INDIVIDUAL_DEVICES: "1"
+      NODEIRA_TLS_CA: /state/private/identity/ca.pem
+      NODEIRA_TLS_CERT: /state/private/identity/sync.pem
+      NODEIRA_TLS_KEY: /state/private/identity/sync.key
+    volumes:
+      - certificates:/state:ro
+      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output:ro"
+    stop_grace_period: 55s
+
+  backup:
+    image: postgres:17-alpine
+    user: "70:65532"
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 1m
+    depends_on:
+      export-directory: {condition: service_completed_successfully}
+      sync: {condition: service_healthy}
+    environment:
+      PGPASSWORD: ${NODEIRA_APP_PASSWORD:?}
+      SOURCE_DB: ${NODEIRA_DATABASE_NAME:-nodeira}
+    volumes:
+      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output"
+    configs:
+      - source: backup-script
+        target: /backup.sh
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        trap 'exit 0' TERM INT
+        while true; do
+          if /bin/sh /backup.sh; then
+            sleep 21600 &
+          else
+            echo 'Backup verification failed, retrying in 15 minutes' >&2
+            rm -f /tmp/verified
+            sleep 900 &
+          fi
+          wait
+        done
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          archive="/output/exports/$$SOURCE_DB.tar"
+          test -n "$$(find /tmp/verified -maxdepth 0 -type f -mmin -480 -print)" &&
+          test -s "$$archive" &&
+          test -n "$$(find "$$archive" -maxdepth 0 -type f -mmin -480 -print)"
+      start_period: 60s
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
+configs:
+  init:
+    content: |
+      \getenv app_password NODEIRA_APP_PASSWORD
+      CREATE ROLE nodeira_app LOGIN PASSWORD :'app_password';
+      GRANT CREATE ON DATABASE nodeira TO nodeira_app;
+  backup-script:
+    content: |
+      set -eu
+      umask 077
+      case "$$SOURCE_DB" in
+        ""|[!a-z_]*|*[!a-z0-9_]*) echo "Invalid source database" >&2; exit 1 ;;
+      esac
+      # Lock the stable directory inode before taking the snapshot. The tar
+      # inode changes on publication, and a manual refresh can overlap the timer.
+      exec 9</output/exports
+      if ! flock -n 9; then
+        echo 'Waiting for the current export to finish' >&2
+        flock 9
+      fi
+      target="/output/exports/$$SOURCE_DB.tar"
+      stage=
+      work=$$(mktemp -d)
+      cleanup() {
+        if [ -n "$$stage" ]; then rm -f -- "$$stage"; fi
+        if [ -f "$$work/data/postmaster.pid" ]; then
+          pg_ctl -D "$$work/data" -m fast -w stop
+        fi
+        rm -rf -- "$$work"
+      }
+      trap cleanup EXIT
+      # The scratch server only accepts connections on a private Unix socket.
+      pg_dump -h db -U nodeira_app -d "$$SOURCE_DB" -n nodeira_pilot -Fc --no-owner --no-privileges > "$$work/sync.dump"
+      unset PGPASSWORD
+      initdb -D "$$work/data" --auth-local=trust --auth-host=reject >/dev/null
+      pg_ctl -D "$$work/data" -o "-k $$work -c listen_addresses='' " -l "$$work/server.log" -w start 9<&-
+      pg_restore -h "$$work" -d postgres --no-owner --no-privileges --single-transaction "$$work/sync.dump"
+      valid=$$(psql -h "$$work" -d postgres -XAt -v ON_ERROR_STOP=1 <<'SQL'
+      SELECT count(*) FROM nodeira_pilot.feed
+      WHERE cursor = (SELECT coalesce(max(seq),0) FROM nodeira_pilot.versions)
+      AND NOT EXISTS (
+        SELECT FROM nodeira_pilot.versions v
+        WHERE NOT EXISTS (SELECT FROM nodeira_pilot.versions p WHERE p.id=v.vault AND p.id=p.vault)
+        OR (jsonb_typeof(convert_from(v.payload,'UTF8')::jsonb #> '{entry,file}')='object'
+            AND NOT EXISTS (SELECT FROM nodeira_pilot.assets a WHERE a.id=v.id))
+      );
+      SQL
+      )
+      test "$$valid" = 1
+      pg_ctl -D "$$work/data" -m fast -w stop
+      cd "$$work"
+      sha256sum sync.dump | cut -d' ' -f1 > sha256
+      stage=$$(mktemp /output/exports/.pending.XXXXXXXX)
+      tar -cf "$$stage" sha256 sync.dump
+      tar -xOf "$$stage" sync.dump > restored
+      cmp sync.dump restored
+      chmod 0640 "$$stage"
+      sync "$$stage"
+      mv -f "$$stage" "$$target"
+      sync /output/exports
+      touch /tmp/verified
+      echo 'Published verified PostgreSQL export for Vigara'
+
+volumes:
+  data:
+  certificates:

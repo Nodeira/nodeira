@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "01940000-0000-7000-8000-000000000000",
+  "title": "",
+  "properties": {
+    "tags": ["home"],
+    "pinned": false
+  },
+  "blocks": [
+    {
+      "id": "01940000-0000-7000-8000-000000000001",
+      "kind": "core.heading",
+      "version": 2,
+      "content": [
+        {
+          "type": "text",
+          "text": "Café 👩🏿‍💻 مرحبا",
+          "marks": ["bold", "italic"],
+          "custom": true,
+          "link": "https://example.org"
+        }
+      ],
+      "props": {
+        "future": true
+      },
+      "children": []
+    }
+  ]
+}

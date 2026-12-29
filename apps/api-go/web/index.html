@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nodeira</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/plugins.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true"><symbol id="brand" viewBox="0 0 44 44"><path fill="#68dbc5" d="M1 22 43 4 16 27Z"/><path fill="#258877" d="M1 22 43 4 14 39Z"/><path fill="#59c8b4" d="M16 27 43 4 30 43Z"/></symbol></svg>
+<header>
+<button id="toggle" aria-controls="explorer" aria-expanded="true" aria-label="Toggle explorer" hidden>☰</button>
+<svg width="28" height="28" aria-hidden="true"><use href="#brand"/></svg><strong>Nodeira</strong>
+<button id="commands" hidden>Commands</button>
+<button id="portable" hidden>Vault copy</button>
+<span id="status" role="status"></span>
+<a href="/backups" target="_blank" rel="noopener">Backups</a>
+<button id="lock" hidden>Lock</button>
+</header>
+<div id="update" class="row" hidden><span role="status">Update ready. Wait for edits to save, then close all Nodeira tabs and reopen.</span><button type="button">Later</button></div>
+<main id="welcome">
+<form id="login">
+<svg width="52" height="52" aria-hidden="true"><use href="#brand"/></svg>
+<h1>Open your vaults</h1>
+<p>Choose a browser device file issued by this server. Your device token stays in this tab. A local copy of your notes and edits stays in this browser profile.</p>
+<label class="primary" for="device">Choose device file<input id="device" type="file" accept="application/json,.json"></label>
+<details><summary>Use a device token</summary>
+<label for="token">Device token</label>
+<input type="password" required minlength="32" id="token" autocomplete="off">
+<button class="primary">Connect</button></details>
+<details><summary>Offline vault recovery</summary>
+<p>Restore a portable vault or reopen a local copy. This workspace stays in this browser profile and never syncs. Anyone with access to the profile can open it.</p>
+<button type="button" id="local">Open local workspace</button></details>
+<button type="button" id="standalone">Open local Markdown</button>
+<p id="availability">Preparing offline access…</p>
+<p id="problem" role="alert"></p>
+</form>
+</main>
+<div id="workspace" hidden>
+<nav id="views" aria-label="Workspace views">
+<button aria-pressed="true" title="Files"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18"/></svg>Files</button>
+<button title="Pinned"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.4 1-4.6 4.4 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.4 6.4-1Z"/></svg>Pinned</button>
+<button title="Tasks"><svg viewBox="0 0 24 24"><path d="m3 7 2 2 4-5m3 3h9M3 17l2 2 4-5m3 3h9"/></svg>Tasks</button>
+<button title="Trash"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>Trash</button>
+<div id="pluginRail"></div>
+</nav>
+<aside aria-label="Vault explorer" id="explorer">
+<div class="row"><button id="customize" title="Edit vault name and icon" aria-label="Edit vault name and icon"></button><select id="vault" aria-label="Vault"></select><button id="addVault" title="New vault" aria-label="New vault">＋</button></div>
+<form id="custom" hidden>
+<label for="vaultName">Vault name</label>
+<input id="vaultName" maxlength="120" required>
+<div id="icons"></div>
+<div class="row"><button class="primary">Save</button><button id="cancelVault" type="button">Cancel</button></div>
+<button id="vaultHistory" type="button">Vault history</button>
+</form>
+<input id="search" type="search" placeholder="Search notes" aria-label="Search notes">
+<div class="row"><button class="primary" id="new">＋ New note</button><button id="quick" aria-label="Quick capture" title="Quick capture · Ctrl Alt N">ϟ</button></div>
+<button id="markdown">Local Markdown</button>
+<div class="row" id="filesBar"><button id="root" title="Use vault root">Files</button><button id="attach" title="Add files">↑ Files</button><button id="newFolder" title="New folder" aria-label="New folder">＋ Folder</button></div>
+<div id="notice" role="alert" hidden></div>
+<nav aria-label="Pages" id="tree"></nav>
+</aside>
+<main id="paper">
+<nav id="tabs" aria-label="Open pages"></nav>
+<div class="row" id="tools"></div>
+<section id="content"></section>
+</main>
+<section id="inspector" aria-label="Page inspector" hidden></section>
+</div>
+<dialog id="direct" aria-labelledby="mdHeading">
+<div class="row"><h2 id="mdHeading">Local Markdown</h2><button id="mdClose">Back to vaults</button></div>
+<p>Open a .md or .markdown file up to 4 MiB. Drafts stay in this browser profile. Only importing a page adds text to your vault.</p>
+<div class="row"><button class="primary" id="mdOpen">Open original</button><button id="mdBrowse">Open a copy</button>
+<input type="file" accept=".md,.markdown" id="mdFile" hidden></div>
+<p id="mdNotice" role="alert"></p>
+<section id="mdDocument" class="file" hidden>
+<div class="row"><strong id="mdName"></strong><small id="mdFormat"></small></div>
+<div class="row"><button id="mdToggle">Preview</button><button id="mdSave">Save original</button>
+<button id="mdCopy">Download copy</button><button id="mdCheck">Check original</button>
+<button id="mdImport">Import as page</button><button id="mdDiscard">Discard draft</button></div>
+<p id="mdStatus" role="status"></p>
+<div id="mdReview" hidden><span id="mdSummary"></span><button id="mdConfirm" class="primary" aria-describedby="mdSummary">Create page</button></div>
+<div id="mdBuffers">
+<textarea id="mdText" aria-describedby="mdName mdFormat" aria-label="Local Markdown editor" spellcheck="false"></textarea>
+<article id="mdPreview" aria-label="Markdown preview" hidden></article>
+<section id="mdCompare" hidden><div class="row"><strong role="alert">Original changed on disk</strong><button id="mdReload">Reload from disk</button></div><pre id="mdDisk"></pre></section>
+</div></section>
+</dialog>
+<dialog id="snapshot" aria-labelledby="snapshotHeading">
+<h2 id="snapshotHeading">Portable vault</h2>
+<div id="pack">
+<p></p>
+<button class="primary" id="exportVault">Download vault</button>
+</div>
+<p id="restoreHint">To restore, lock this workspace and choose Offline vault recovery. Restores stay separate from synced vaults.</p>
+<div id="unpack">
+<p>Open a browser vault archive or the folder exported from desktop. A restore adds a separate vault here and never replaces an existing copy.</p>
+<div class="row"><button id="readTar">Choose archive</button><button id="readFolder">Choose folder</button></div>
+<input id="tar" type="file" accept=".tar" hidden>
+<input id="directory" type="file" webkitdirectory multiple hidden>
+</div>
+<p role="status"></p>
+<footer class="row">
+<button id="closeSnapshot">Close</button>
+<button class="primary" id="restoreVault" hidden>Restore locally</button>
+</footer>
+</dialog>
+<dialog id="importFiles" aria-label="Add files">
+<form>
+<label for="uploads">Add files</label>
+<p>Keep a managed copy in this vault. Files can be up to 64 MiB. Markdown documents can be up to 4 MiB.</p>
+<input id="uploads" type="file" multiple required>
+<label for="fileFolder">Destination</label>
+<select id="fileFolder"></select>
+<p role="alert"></p>
+<div class="row"><button type="submit" class="primary">Import</button><button type="button" id="cancelFiles">Cancel</button></div>
+<hr>
+<strong>Import a folder as notes</strong>
+<div class="row"><button type="button" data-kind="Markdown">Markdown</button><button type="button" data-kind="Google Keep">Google Keep</button></div>
+</form>
+</dialog>
+<dialog id="palette" aria-label="Pages and commands">
+<label for="filter">Pages and commands</label>
+<input id="filter" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="results" placeholder="Search this vault or type > for commands">
+<div id="results" role="listbox" aria-label="Matching pages and commands"></div>
+</dialog>
+<dialog id="capture" aria-label="Quick capture">
+<form>
+<label for="thought">Quick capture</label>
+<p id="destination"></p>
+<textarea id="thought" placeholder="Write a note…" required></textarea>
+<div class="row"><button class="primary">Save note</button><button type="button" id="cancelCapture">Cancel</button></div>
+</form>
+</dialog>
+<dialog id="moveDialog" aria-label="Move to">
+<form method="dialog"><label for="target">Move to</label><select id="target"></select>
+<div class="row"><button value="cancel">Cancel</button><button value="ok" class="primary">Move</button></div></form>
+</dialog>
+<dialog id="nameDialog" aria-labelledby="subject"><form method="dialog"><label for="name" id="subject"></label><input id="name" required maxlength="120"><div class="row"><button class="primary" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button></div></form></dialog>
+</body>
+</html>

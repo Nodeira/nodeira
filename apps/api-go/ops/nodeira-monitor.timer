@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Nodeira Compose project every five minutes
+
+[Timer]
+OnStartupSec=2m
+OnUnitActiveSec=5m
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

@@ -9,6 +9,8 @@ dist/
 *.jks
 *.keystore
 *.p12
+*.gpg
+__pycache__/
 *.p8
 *.key
 .tanstack
@@ -34,3 +36,12 @@ apps/desktop/.vite/
 apps/e2e/playwright-report/
 apps/e2e/test-results/
 apps/e2e/.seed-manifest.json
+/apps/desktop-rs/target/
+
+# Private sync archives
+nodeira-????????T??????Z-????????????/
+sync.dump
+.pending-*/
+
+# Private desktop pairing credential
+nodeira-device.json

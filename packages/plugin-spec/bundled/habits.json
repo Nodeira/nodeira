@@ -1,0 +1,18 @@
+{
+  "apiVersion": 2,
+  "id": "nodeira-habits",
+  "name": "Habit Tracker",
+  "icon": "star",
+  "folder": "Habits",
+  "schedule": "daily",
+  "fields": [
+    { "key": "walk", "label": "Walk", "type": "checkbox" },
+    { "key": "read", "label": "Read", "type": "checkbox" },
+    { "key": "stretch", "label": "Stretch", "type": "checkbox" },
+    { "key": "water", "label": "Water", "type": "checkbox" }
+  ],
+  "views": [
+    { "type": "chart", "title": "Last 7 days", "days": 7, "fields": ["walk", "read", "stretch", "water"] },
+    { "type": "table", "title": "Daily history", "days": 7, "fields": ["walk", "read", "stretch", "water"] }
+  ]
+}

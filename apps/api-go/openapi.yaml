@@ -1,0 +1,202 @@
+openapi: 3.1.0
+info:
+  title: Nodeira private sync
+  version: 0.9.2
+  description: One owner per server. Every paired device can access all vaults. The remote listener uses private HTTPS. Health probes are loopback only.
+security:
+  - device: []
+paths:
+  /v3/backup:
+    get:
+      summary: Download the latest verified PostgreSQL export
+      description: Requires a separate deployment backup token. The tar file contains sha256 and sync.dump. Partial requests are unsupported.
+      security:
+        - backup: []
+      responses:
+        '200':
+          description: Private archive of the current database export
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        '401': {description: Missing or invalid download token}
+        '404': {description: Backup downloads disabled}
+        '416': {description: Request the entire archive}
+        '503': {description: No completed export available}
+  /v3/enroll:
+    post:
+      summary: Redeem a single-use phone invitation on the individual-device listener
+      security:
+        - invitation: []
+      responses:
+        '200':
+          description: Store the new credential privately and discard the invitation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: {type: string, minLength: 32}
+        '401': {description: "Expired, revoked or already redeemed invitation"}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/sync:
+    post:
+      summary: Submit conditional writes and read a page of the feed
+      description: |
+        Send an empty server and zero cursor only for the first read. Persist the server
+        UUID and highest observed revision with local state. Submit at most 128 changes
+        or 12 MiB per request. A stale revision leaves the server record unchanged.
+        Review the returned version before retrying edits. While more is true, pull
+        with the last revision as after and no additional writes. Keep the original
+        pending values until acknowledged, including across crashes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [server, after, changes]
+              properties:
+                server: {type: string}
+                after: {type: integer, format: int64, minimum: 0}
+                changes: {$ref: '#/components/schemas/Changes'}
+            examples:
+              bootstrap:
+                value: {server: '', after: 0, changes: []}
+              vault:
+                value:
+                  server: 11111111-1111-4111-8111-111111111111
+                  after: 0
+                  changes:
+                    - id: 22222222-2222-4222-8222-222222222222
+                      rev: 0
+                      data:
+                        vault: 22222222-2222-4222-8222-222222222222
+                        name: Personal
+                        icon: home
+                        folders: []
+      responses:
+        '200':
+          description: Latest version of each changed record in ascending revision order
+          headers:
+            Nodeira-Desktop-Version:
+              description: Optional published stable desktop version
+              schema: {type: string, pattern: '^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$'}
+            Nodeira-Android-Code:
+              description: Optional published Android production version code
+              schema: {type: integer, minimum: 1, maximum: 2100000000}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server, changes, more]
+                properties:
+                  server: {type: string, format: uuid}
+                  changes: {$ref: '#/components/schemas/Changes'}
+                  more: {type: boolean}
+              example: {server: 11111111-1111-4111-8111-111111111111, changes: [], more: false}
+        '400': {description: Invalid batch. No changes applied.}
+        '401': {$ref: '#/components/responses/Denied'}
+        '409': {description: Wrong server identity or cursor beyond the current feed}
+        '413': {description: Request exceeds 12 MiB}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/history/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Fetch the latest 50 revision timestamps or one document
+      parameters:
+        - {name: server, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: rev, in: query, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: UTC revision list when rev is omitted. Otherwise the requested page document.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [rev, date]
+                      properties:
+                        rev: {type: integer, format: int64}
+                        date: {type: string, example: '2026-12-27 22:13:45'}
+                  - {$ref: '../../packages/document-spec/page.schema.json'}
+        '400': {description: Invalid server or revision}
+        '401': {$ref: '#/components/responses/Denied'}
+        '404': {description: No such revision for that server and page}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/assets/{id}:
+    description: Supply server and after together to verify the feed identity and cursor before transfer.
+    parameters:
+      - {name: server, in: query, schema: {type: string, format: uuid}}
+      - {name: after, in: query, schema: {type: integer, minimum: 0}}
+      - {$ref: '#/components/parameters/ID'}
+    put:
+      summary: Upload original immutable bytes before submitting a file page
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '204': {description: Stored or already present with identical bytes}
+        '401': {$ref: '#/components/responses/Denied'}
+        '400': {description: Invalid feed guard}
+        '409': {description: Different bytes already exist for this ID or feed guard failed}
+        '413': {description: Upload exceeds 64 MiB or could not be read}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    get:
+      summary: Download an attachment by page UUID
+      responses:
+        '200':
+          description: Original bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Denied'}
+        '400': {description: Invalid feed guard}
+        '404': {description: Missing attachment}
+        '409': {description: Feed guard failed}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    backup: {type: http, scheme: bearer}
+    device: {type: http, scheme: bearer}
+    invitation: {type: http, scheme: bearer, description: One-use invitation with a ten-minute lifetime}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Denied: {description: "Missing, invalid or revoked credential"}
+    Unavailable: {description: Database unavailable}
+  schemas:
+    Changes:
+      type: array
+      maxItems: 128
+      items:
+        type: object
+        required: [id, rev, data]
+        properties:
+          id: {type: string, format: uuid}
+          rev: {type: integer, format: int64, minimum: 0, description: Expected revision on write. Zero for a new record.}
+          data:
+            type: object
+            required: [vault]
+            properties:
+              vault: {type: string, format: uuid}
+              name: {type: string}
+              icon: {type: string}
+              folders: {type: array, items: {type: object}}
+              entry:
+                type: object
+                required: [editor]
+                properties:
+                  editor: {$ref: '../../packages/document-spec/page.schema.json'}
+                  trashed: {type: boolean, description: Send false explicitly to restore a trashed record.}
+                  folder: {type: [string, 'null']}
+                  file: {type: [object, 'null']}
+            oneOf:
+              - required: [entry]
+              - required: [folders, name, icon]

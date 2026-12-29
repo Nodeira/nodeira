@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "01940000-0000-7000-8000-000000000000",
+  "title": "",
+  "properties": {},
+  "blocks": [
+    {
+      "id": "01940000-0000-7000-8000-000000000001",
+      "kind": "core.paragraph",
+      "version": 1,
+      "content": [
+        {
+          "type": "text",
+          "text": "Café 👩🏿‍💻 مرحبا",
+          "marks": ["bold", "italic"],
+          "custom": true,
+          "link": "https://example.org"
+        }
+      ],
+      "props": {},
+      "children": []
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "kind": "core.callout",
+      "version": 1,
+      "content": [],
+      "props": {
+        "tone": "blue"
+      },
+      "children": [
+        {
+          "id": "01940000-0000-7000-8000-000000000003",
+          "kind": "core.bullet",
+          "version": 1,
+          "content": [
+            {
+              "type": "text",
+              "text": "hello"
+            }
+          ],
+          "props": {},
+          "children": []
+        },
+        {
+          "id": "01940000-0000-7000-8000-000000000004",
+          "kind": "core.code",
+          "version": 1,
+          "content": [
+            {
+              "type": "text",
+              "text": "let x = 1;"
+            }
+          ],
+          "props": {},
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000005",
+      "kind": "core.heading",
+      "version": 1,
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "props": {
+        "level": 3
+      },
+      "children": []
+    }
+  ],
+  "extension": {
+    "key": 42
+  }
+}
