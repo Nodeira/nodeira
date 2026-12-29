@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
-home=$(mktemp -d)
+home=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nodeira-gtk.XXXXXXXX")
 trap 'rm -rf -- "$home"' EXIT
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright}"
 export HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share"

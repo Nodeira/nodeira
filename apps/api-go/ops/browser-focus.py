@@ -15,7 +15,7 @@ def focus(node, alert=""):
     if role == "alert":
         alert = node.get_name()
     if chooser and role in ("entry", "text") and node.get_state_set().contains(Atspi.StateType.SHOWING):
-        yield [role, node.get_name(), node.get_text(0, -1)]
+        yield [role, node.get_name(), Atspi.Text.get_text(node, 0, -1)]
     if native and role == "status bar":
         yield [role, node.get_name(), alert]
     if node.get_state_set().contains(Atspi.StateType.FOCUSED):

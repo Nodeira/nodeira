@@ -135,22 +135,24 @@ async function exercise(browser) {
   await focus("button","Open original");
   await picker();
   const chooser = x("getactivewindow");
+  const inspectChooser = ()=>JSON.parse(execFileSync("/usr/bin/python3",["ops/browser-focus.py","--chooser"],{encoding:"utf8",timeout:5000}));
   try {
-    key("ctrl+l");
-    await wait(500);
-    key("ctrl+a");
-    execFileSync("xclip",["-selection","clipboard"],{input:file,stdio:["pipe","ignore","ignore"]});
+    // GTK opens the location field on slash, including in Recent Files.
+    key("slash");
+    await wait(600);
+    execFileSync("xclip",["-selection","clipboard"],{input:file.slice(1),stdio:["pipe","ignore","ignore"]});
     key("ctrl+v");
     // GTK resolves the path asynchronously. Return can initially accept
     // a completion without submitting the chooser.
     await wait(1000);
+    console.log("Location before opening",inspectChooser());
     key("Return");
     await wait(1200);
-    if (x("getactivewindow")===chooser) key("Return");
+    if (x("getactivewindow")===chooser) key("alt+o");
     await until(()=>x("getactivewindow"),id=>id!==chooser,"File chooser closed");
     await focus("entry","Local Markdown editor");
   } catch (error) {
-    console.error(execFileSync("/usr/bin/python3",["ops/browser-focus.py","--chooser"],{encoding:"utf8"}));
+    try { console.error(inspectChooser()); } catch { /* Preserve the original failure. */ }
     console.error("File selection",x("getactivewindow","getwindowname"),
       await page.evaluate(()=>[document.activeElement.id,document.hasFocus(),
         document.querySelector("#mdName").textContent,document.querySelector("#mdNotice").textContent]));
