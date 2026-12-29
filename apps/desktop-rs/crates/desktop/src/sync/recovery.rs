@@ -150,6 +150,7 @@ fn recover(client: &Client, source: &Path, old: Uuid, new: Uuid, parent: &Path) 
         "newServer":new,"newCursor":sync.cursor,"localOnly":local_only,"review":review}),
     )?;
     report.sync_all()?;
+    drop(report);
     drop(store);
     portable::flush(stage.path())?;
     eprintln!(

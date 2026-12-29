@@ -14,6 +14,25 @@ A paired desktop can use **Download backup** in the status bar to save the lates
 
 The status bar shows **Update available** when a successful sync advertises a newer stable desktop version. Hover for the installed version. Click to dismiss this release until the app restarts. Finish syncing before manually installing the verified Debian package.
 
+## Windows x64 test build
+
+Download the **Nodeira-Windows-x64** artifact from the [Windows workflow](https://github.com/Nodeira/nodeira/actions/workflows/windows-native.yml?query=branch%3Awindows-check%2Fdesktop) while signed in to GitHub. Extract the ZIP into a new folder. Run `Nodeira.exe` for local notes or close the app and run `Pair Nodeira.cmd` to choose a dedicated device JSON. Check the server address before confirming. See [Windows setup](packaging/windows.md) for profile paths, offline use and PDF preview dependencies.
+
+Issue a separate device on the [sync host](../api-go/ops/deploy.md) for this PC. For the default Caddy stack, run this in a private terminal on the Docker host and transfer the resulting file privately.
+
+```sh
+umask 077
+docker exec nodeira-native-sync /nodeira-sync devices issue WindowsPC > windows-device.json
+```
+
+To build from this directory on Windows with Rust stable for x64 MSVC, Visual Studio C++ build tools, CMake and PowerShell, run the following. The portable test package is unsigned and contains no credentials.
+
+```powershell
+cargo build --release --locked -p nodeira-desktop
+cargo test --release --locked --workspace
+./packaging/windows.ps1
+```
+
 ## Linux packaging
 
 Run `bash packaging/linux.sh` from this directory to build the optimized Debian package and checksum under `target/deliverables`. The launcher uses `~/.local/share/nodeira-notes/local` for offline-only use. To open a separate synced profile, place the device file in `~/.config/nodeira-notes/nodeira-device.json` with mode 0600. The launcher then selects `~/.local/share/nodeira-notes/paired`. Moving the device file does not transfer local-only pages between profiles. These paths honor XDG overrides.
