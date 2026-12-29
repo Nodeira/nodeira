@@ -23,7 +23,9 @@ services:
     volumes:
       - data:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:${NODEIRA_DB_PORT:-27452}:5432"
+      - target: 5432
+        host_ip: "127.0.0.1"
+        published: "${NODEIRA_DB_PORT:-27452}"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d nodeira"]
       interval: 5s
@@ -58,7 +60,10 @@ services:
         chown 70:65532 /output/exports
         chmod 0750 /output/exports
     volumes:
-      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output"
+      - type: bind
+        source: "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}"
+        target: /output
+        bind: {create_host_path: true}
 
   sync:
     <<: *locked
@@ -84,7 +89,11 @@ services:
       NODEIRA_TLS_KEY: /state/private/identity/sync.key
     volumes:
       - certificates:/state:ro
-      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output:ro"
+      - type: bind
+        source: "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}"
+        target: /output
+        bind: {create_host_path: true}
+        read_only: true
     stop_grace_period: 55s
 
   backup:
@@ -102,7 +111,10 @@ services:
       PGPASSWORD: ${NODEIRA_APP_PASSWORD:?}
       SOURCE_DB: ${NODEIRA_DATABASE_NAME:-nodeira}
     volumes:
-      - "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}:/output"
+      - type: bind
+        source: "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}"
+        target: /output
+        bind: {create_host_path: true}
     configs:
       - source: backup-script
         target: /backup.sh

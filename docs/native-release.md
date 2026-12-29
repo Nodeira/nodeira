@@ -49,11 +49,16 @@ bash apps/api-go/ops/test-registry.sh "$candidate"
 
 This uses a temporary registry on a random loopback port with memory-backed storage. It checks the release archive, pushes a disposable tag, pulls by digest, rejects a different image carrying the same release labels and runs the Compose recovery drill. The temporary registry address expires when the test ends. CI uses `--from-dist` with a freshly compiled service and disposable archive. A push to a `native-check/` branch triggers the native workflow independently of the main release and PR preview workflows. Review all source, history and deployment details before sharing a branch in a public repository.
 
-After authorized publication to the approved private repository, obtain the full digest reference from the registry. Keep the release directory and its checksums from the trusted build. Supply the complete reference as `reference` below.
+For the public Caddy deployment, the [native workflow](../.github/workflows/document.yml) publishes the tested service to `ghcr.io/nodeira/nodeira-sync` only on pushes to `native-check/public-caddy` in the upstream repository. Keep the signed clients and signing keys private. After the three test jobs and the publish job pass, copy the full `NODEIRA_IMAGE` digest from the publish summary into `reference`. Set `run` to the matching Actions run ID. Download that run's `verified-sync` artifact within seven days and retain a copy with the release records. Its revision must match the public branch commit, which can differ from the private client build.
 
 ```sh
-python3 scripts/verify-native-image.py "$candidate" "$reference" &&
-  NODEIRA_TEST_IMAGE="$reference" bash apps/api-go/ops/test-vigara.sh
+set -eu
+candidate=$(mktemp -d)
+gh run download "$run" -R Nodeira/nodeira -n verified-sync -D "$candidate"
+revision=$(gh run view "$run" -R Nodeira/nodeira --json headSha --jq .headSha)
+(cd "$candidate" && sha256sum -c SHA256SUMS && grep -Fx "revision=$revision" BUILD)
+DOCKER_CONFIG=$(mktemp -d) python3 scripts/verify-native-image.py "$candidate" "$reference"
+NODEIRA_TEST_IMAGE="$reference" bash apps/api-go/ops/test-caddy.sh
 ```
 
 The [verifier](../scripts/verify-native-image.py) pulls the Linux amd64 image and compares its configuration, including the ordered filesystem layer digests, with the saved release archive. The image index may also contain build attestations. Record the verified registry reference separately from the local image ID. Use the verified `NODEIRA_IMAGE` value in Vigara only after the rehearsal passes.
@@ -64,7 +69,7 @@ Disposable emulators verified signed in-place upgrades from build 9 (0.9.0) thro
 
 ## First launch
 
-1. Confirm a fresh stack name, private address, database and certificate volumes, registry digest, backup directory, encrypted credentials and independent recovery copies. Use the [deployment](../apps/api-go/ops/deploy.md) and [recovery](../apps/api-go/ops/README.md) guides. Check the mounted destination and verify a restore before adding personal notes.
+1. Confirm a fresh stack name, dedicated Caddy hostname, isolated database, registry digest, backup directory, encrypted credentials and independent recovery copies. Use the [deployment](../apps/api-go/ops/deploy.md) and [recovery](../apps/api-go/ops/README.md) guides. Check the mounted destination and verify a restore before adding personal notes.
 2. Install the [desktop package](../apps/desktop-rs/README.md) on a compatible host. The launcher reads `~/.config/nodeira-notes/nodeira-device.json`. Restrict the file to the owner. Choose a fresh paired profile, then verify that the Personal vault syncs. The packaged local and paired profiles are separate.
 3. Install [Android Notes](../apps/mobile/notes/README.md) alongside the pilot. The production package ends in `.production`. Keep its signing key and password backed up separately. Pair with a fresh phone invitation. Verify a desktop edit appears on the phone, then capture on the phone while offline, restart and reconnect. Confirm the desktop receives the full body in the expected vault.
 4. Exercise a conflict, restore an earlier version, recover an attachment from Trash and verify a second backup. Check the [release gates](production-readiness.md) before replacing any daily workflow or pointing downloads at this build.
@@ -72,7 +77,7 @@ Disposable emulators verified signed in-place upgrades from build 9 (0.9.0) thro
 ## Upgrades and troubleshooting
 
 - **Before upgrading** record the current image digest, preserve both client profiles, establish that all pending edits reached the server and verify an encrypted database backup. Upgrade the API first, then both clients before using Trash. An older client can omit deletion metadata. The server rejects attempts to drop a Trash marker, discard existing setting keys or change a custom field type. Update both clients before managing plugin settings.
-- **Pairing fails** if an invitation expired or was used already. Verify Tailscale, the host address, time and certificate validity. Revoke the unused device ID, then issue a new invitation. Never share a laptop credential with a phone.
+- **Pairing fails** if an invitation expired or was used already. Verify the host address, time and certificate validity. Check Tailscale only for a private deployment. Revoke the unused device ID, then issue a new invitation. Never share a laptop credential with a phone.
 - **Server identity mismatch** means the profile belongs to another feed or the cursor has moved backwards. Preserve the original profile offline. Verify the chosen server and recover drafts before pairing a fresh profile.
 - **Missing attachments** require the original local file bytes. Check the 64 MiB transfer limit and free space. A database backup cannot include an upload that never reached the server.
 - **Review plugin settings** appears if offline edits together exceed a limit, create duplicate names or remove the last mood. Review the full list in the plugin settings. Hidden rows and their earlier values remain available.
