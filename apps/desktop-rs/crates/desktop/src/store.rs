@@ -37,13 +37,17 @@ pub struct Store {
     pub(super) cache: Cache,
     pub error: Option<String>,
 }
+#[cfg(not(windows))]
 pub fn profile() -> Result<PathBuf> {
+    profile_for(std::env::var_os("NODEIRA_DEVICE_FILE").is_some())
+}
+pub fn profile_for(remote: bool) -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("NODEIRA_PROFILE") {
         return Ok(PathBuf::from(dir));
     }
     Ok(dirs::data_local_dir()
         .ok_or("No application data directory")?
-        .join(if std::env::var_os("NODEIRA_DEVICE_FILE").is_some() {
+        .join(if remote {
             "nodeira-remote"
         } else {
             "nodeira-native"

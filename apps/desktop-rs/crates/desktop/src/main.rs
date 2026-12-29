@@ -45,6 +45,19 @@ const CHECKLIST: &[u8] =
     include_bytes!("../../../../../packages/document-spec/fixtures/valid/checklist.json");
 
 fn main() -> eframe::Result {
+    let result = launch();
+    #[cfg(windows)]
+    if let Err(err) = &result {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Nodeira could not start")
+            .set_description(err.to_string())
+            .show();
+    }
+    result
+}
+
+fn launch() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--recover-profile")) {
         if let Err(err) = sync::recovery::command() {
             eprintln!("Profile recovery failed · {err}");
@@ -74,6 +87,11 @@ fn main() -> eframe::Result {
     if capture && capture::forward() {
         return Ok(());
     }
+    #[cfg(windows)]
+    let paired = match sync::windows::startup().map_err(eframe::Error::AppCreation)? {
+        sync::windows::Startup::Cancelled => return Ok(()),
+        sync::windows::Startup::Open(client) => client,
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("nodeira-native")
         .with_inner_size([1140., 740.])
@@ -97,7 +115,11 @@ fn main() -> eframe::Result {
                 cc.egui_ctx.add_font_provider(provider);
             }
             let mut app = Desktop::new()?;
-            let mut storage = store::Store::open(store::profile()?)?;
+            #[cfg(not(windows))]
+            let (profile, client) = (store::profile()?, sync::Client::configured()?);
+            #[cfg(windows)]
+            let (profile, client) = (store::profile_for(paired.is_some())?, paired);
+            let mut storage = store::Store::open(profile)?;
             let loaded = storage.load()?;
             let fresh = loaded.is_none();
             if let Some((active, vaults)) = loaded {
@@ -109,7 +131,7 @@ fn main() -> eframe::Result {
             app.extensions.load(&storage.root);
             app.extensions.prepare(&mut app.vaults, app.active);
             storage.save(app.active, &app.vaults)?;
-            if let Some(client) = sync::Client::configured()? {
+            if let Some(client) = client {
                 app.sync = Some(sync::Sync::open(&storage, fresh, client)?);
             }
             app.start_capture = capture;
