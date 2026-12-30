@@ -18,36 +18,32 @@ stack = json.loads(subprocess.check_output([
 services = stack["services"]
 del services["identity"], stack["volumes"], services["db"]["ports"]
 stack.pop("x-locked", None)
-# Vigara validates literal mount sources and excludes Compose configs. Materialize
-# the same non-secret scripts inside each container before its normal command.
-configs = stack.pop("configs")
-for name in ("db", "backup"):
-    service = services[name]
-    config, = service.pop("configs")
-    content = configs[config["source"]]["content"]
-    target = config["target"]
-    command = "exec docker-entrypoint.sh postgres"
-    if name == "backup":
-        command, = service["command"]
-        command = command.replace(target, "/tmp/backup.sh")
-        target = "/tmp/backup.sh"
-    service["entrypoint"] = ["/bin/sh", "-ec"]
-    service["command"] = [f"cat > {target} <<'NODEIRA_CONFIG'\n{content.rstrip()}\nNODEIRA_CONFIG\n{command}"]
+# Caddy installations generate downloads on demand in the Go service.
+del services["backup"], services["export-directory"]
+db = services["db"]
+config, = db.pop("configs")
+content = stack.pop("configs")[config["source"]]["content"]
+target = config["target"]
+db["entrypoint"] = ["/bin/sh", "-ec"]
+db["command"] = [f"cat > {target} <<'NODEIRA_CONFIG'\n{content.rstrip()}\nNODEIRA_CONFIG\nexec docker-entrypoint.sh postgres"]
 stack["networks"] = {"default": {"internal": True}, "web": {"external": True, "name": "web"}}
 sync = services["sync"]
 del sync["network_mode"], sync["depends_on"]["identity"]
 sync["networks"] = ["default", "web"]
-# Keep the live database out of the archive reader and writer mounts.
+del sync["depends_on"]["export-directory"]
+del sync["tmpfs"]
 for name, service in services.items():
     service["container_name"] = "${NODEIRA_CONTAINER_PREFIX:-nodeira-native}-" + name
-    db = name == "db"
-    service["volumes"] = [{
-        "type": "bind", "bind": {"create_host_path": True},
-        "source": str(data_root / ("db" if db else "exports")),
-        "target": "/var/lib/postgresql/data" if db else "/output/exports",
-        "read_only": name == "sync",
-    }]
+db["volumes"] = [{
+    "type": "bind", "bind": {"create_host_path": True},
+    "source": str(data_root / "db"), "target": "/var/lib/postgresql/data", "read_only": False,
+}]
+# Only anonymous, open files use this space. Nothing persists after a download.
+stack["volumes"] = {"download-scratch": {}}
+sync["volumes"] = ["download-scratch:/tmp"]
 env = sync["environment"]
+del env["NODEIRA_EXPORT_ROOT"],env["NODEIRA_EXPORT_DB"]
+env["NODEIRA_ON_DEMAND_BACKUP"] = "1"
 for key in ("NODEIRA_TLS_CA", "NODEIRA_TLS_CERT", "NODEIRA_TLS_KEY", "NODEIRA_LISTEN_TLS"):
     del env[key]
 env["NODEIRA_DATABASE_URL"] = "postgres://nodeira_app:${NODEIRA_APP_PASSWORD:?}@db:5432/${NODEIRA_DATABASE_NAME:-nodeira}?sslmode=disable"

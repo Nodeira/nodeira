@@ -1,11 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -94,6 +96,32 @@ func TestAccountSessions(t *testing.T) {
 	call(loginFixture{handle: alice.handle}, "POST", "/v3/sync", empty, 401)
 	call(loginFixture{alice.handle, bob.cookie}, "POST", "/v3/sync", empty, 401)
 	first, other := pull(alice), pull(bob)
+	nativePath := "/v3/auth/native"
+	call(anonymous, "POST", nativePath, `{"device":"Android","username":"bob","password":"incorrect"}`, 401)
+	call(anonymous, "POST", nativePath, `{"device":"Browser"}`, 400)
+	nativeLogin := call(anonymous, "POST", nativePath, fmt.Sprintf(`{"device":"Desktop","username":"bob","password":%q}`, passwordFixture), 200)
+	var directGrant struct{ Token, Server string }
+	if json.Unmarshal(nativeLogin.Body.Bytes(), &directGrant) != nil || directGrant.Server != other.Server || len(directGrant.Token) < 32 || len(nativeLogin.Result().Cookies()) != 0 {
+		t.Fatal("invalid native directGrant")
+	}
+	direct := loginFixture{handle: directGrant.Token}
+	call(direct, "POST", "/v3/auth/sessions", "{}", 403)
+	for _, future := range []bool{true, false} {
+		if _, err = db.Exec(ctx, `UPDATE nodeira_pilot.devices SET last_seen_at=NULL,valid_until=now()+CASE WHEN $2 THEN interval '1 minute' ELSE interval '-1 minute' END WHERE digest=$1`, digest(directGrant.Token), future); err != nil {
+			t.Fatal(err)
+		}
+		if !future {
+			call(direct, "POST", "/v3/sync", empty, 401)
+			continue
+		}
+		if pull(direct).Server != other.Server {
+			t.Fatal("wrong feed")
+		}
+		var extended bool
+		if err = db.QueryRow(ctx, `SELECT valid_until>now()+interval '89 days' FROM nodeira_pilot.devices WHERE digest=$1`, digest(directGrant.Token)).Scan(&extended); err != nil || !extended {
+			t.Fatal("session did not renew", err)
+		}
+	}
 	if first.Server != before.Server || first.Server == other.Server || len(first.Changes) != 1 || len(other.Changes) != 1 || first.Changes[0].ID == other.Changes[0].ID {
 		t.Fatal("feed isolation")
 	}
@@ -122,6 +150,40 @@ func TestAccountSessions(t *testing.T) {
  SELECT account_id,3,$1,$2,convert_to('{"entry":{"editor":{"title":"private"}}}','UTF8') FROM nodeira_pilot.feed WHERE server_id=$3`, page, id, first.Server)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user     loginFixture
+		expected string
+	}{{alice, "alice"}, {bob, "bob"}} {
+		body := call(tc.user, "GET", "/v3/export", "", 200).Body.Bytes()
+		archive, e := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		var file, history bool
+		for _, entry := range archive.File {
+			reader, e := entry.Open()
+			if e != nil {
+				t.Fatal(e)
+			}
+			value, e := io.ReadAll(reader)
+			reader.Close()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if entry.Name == "attachments/"+id {
+				file = string(value) == tc.expected
+			}
+			if strings.Contains(entry.Name, page) {
+				history = true
+			}
+			if bytes.Contains(value, []byte(passwordFixture)) || bytes.Contains(value, []byte(tc.user.handle)) {
+				t.Fatal("export leaked login material")
+			}
+		}
+		if !file || history != (tc.expected == "alice") {
+			t.Fatal("wrong attachment or history in archive")
+		}
 	}
 	history := "/v3/history/" + page + "?server="
 	call(alice, "GET", history+first.Server+"&rev=3", "", 200)
@@ -207,8 +269,7 @@ func TestAuthLimits(t *testing.T) {
 	}
 }
 
-// Both real clients run against a disposable TLS endpoint. Only the test
-// harness approves each displayed code with a pre-authenticated web session.
+// Both real clients sign in directly against a disposable TLS endpoint.
 func TestNativeLogin(t *testing.T) {
 	if os.Getenv("NODEIRA_TEST_ANDROID") != "1" {
 		t.Skip("enable native account integration")
@@ -223,39 +284,7 @@ func TestNativeLogin(t *testing.T) {
 	}
 	auth := &authService{passwords: make(chan struct{}, 2), requests: map[string]*authorization{}}
 	api := server{db: db, remote: true, auth: auth}
-	login := httptest.NewRecorder()
-	auth.login(db, login, httptest.NewRequest("POST", "/", nil), authRequest{Username: "test", Password: passwordFixture})
-	var browser struct{ Token string }
-	if json.Unmarshal(login.Body.Bytes(), &browser) != nil {
-		t.Fatal("login failed")
-	}
-	cookie := login.Result().Cookies()[0]
-	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v3/auth/start" {
-			api.ServeHTTP(w, r)
-			return
-		}
-		out := httptest.NewRecorder()
-		api.ServeHTTP(out, r)
-		if out.Code != 200 {
-			t.Errorf("start returned %d", out.Code)
-			w.WriteHeader(500)
-			return
-		}
-		var pending authRequest
-		json.Unmarshal(out.Body.Bytes(), &pending)
-		req := httptest.NewRequest("POST", "/v3/auth/approve", strings.NewReader(fmt.Sprintf(`{"code":%q}`, pending.Code)))
-		req.Header.Set("Authorization", "Bearer "+browser.Token)
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(cookie)
-		approval := httptest.NewRecorder()
-		api.ServeHTTP(approval, req)
-		if approval.Code != 204 {
-			t.Error("approval failed")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(out.Body.Bytes())
-	}))
+	ts := httptest.NewUnstartedServer(api)
 	root := t.TempDir()
 	identity := filepath.Join(root, "identity")
 	if err := createIdentity(root, identity, netip.MustParseAddrPort(ts.Listener.Addr().String())); err != nil {

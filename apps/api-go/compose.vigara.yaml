@@ -66,6 +66,7 @@ services:
         bind: {create_host_path: true}
 
   sync:
+    tmpfs: ["/tmp:mode=1777"]
     <<: *locked
     restart: unless-stopped
     network_mode: host

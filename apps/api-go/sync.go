@@ -87,6 +87,10 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	if r.URL.Path == "/v3/export" {
+		s.exportAccount(w, r)
+		return
+	}
 	if id, ok := strings.CutPrefix(r.URL.Path, "/v3/history/"); ok && uuid.MatchString(id) {
 		s.history(w, r, id)
 		return

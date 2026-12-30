@@ -30,10 +30,13 @@ assert stack["networks"]["web"] == {"external":True,"name":"web"}
 assert stack["networks"]["default"]["internal"]
 assert "configs" not in stack
 stack["networks"]["web"]["name"] = network
+assert set(stack["services"]) == {"db","sync"}
 for name, service in stack["services"].items():
     assert "configs" not in service
-    for mount in service["volumes"]:
-        assert mount["source"].startswith(path.rsplit("/", 1)[0] + "/output/")
+    if name=="db":
+        assert service["volumes"][0]["source"].startswith(path.rsplit("/", 1)[0] + "/output/")
+    else:
+        assert service["volumes"] == ["download-scratch:/tmp"]
     assert not service.get("ports") and service.get("network_mode") != "host"
     assert ("web" in service.get("networks", [])) == (name == "sync")
 with open(path,"w") as output:
@@ -90,3 +93,15 @@ test "$(exchange "$handle")" = 401
 request -f -b "$tmp/cookies" -H 'Content-Type: application/json' -H "Origin: $url" -H @- -d '{}' "$url/v3/auth/sessions" -o "$tmp/sessions" <<<"Authorization: Bearer $handle"
 grep -q Browser "$tmp/sessions"
 echo "Account login and browser session binding passed"
+printf '{"username":"owner","password":"%s","device":"Desktop"}' "$password" | request -f -H 'Content-Type: application/json' --data-binary @- "$url/v3/auth/native" -o "$tmp/native"
+session=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' < "$tmp/native")
+test "$(exchange "$session")" = 200
+request -f -H @- "$url/v3/export" -o "$tmp/account.zip" <<<"Authorization: Bearer $session"
+python3 - "$tmp/account.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.testzip() is None and "manifest.json" in archive.namelist()
+    assert any(name.endswith("/vault.json") for name in archive.namelist())
+PY
+test "$(request -H @- -o /dev/null -w '%{http_code}' "$url/v3/backup" <<<"Authorization: Bearer $session")" = 401
+echo "Direct login and private account ZIP passed"

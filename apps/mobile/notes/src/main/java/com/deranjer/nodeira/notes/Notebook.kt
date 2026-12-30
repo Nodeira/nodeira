@@ -190,6 +190,11 @@ class Notebook(private val app: NotesApp) {
 
     fun scan(code: String) = connect { code }
 
+    suspend fun exportAccount(uri: Uri) = withContext(Dispatchers.IO) {
+        val client = requireNotNull(transport)
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { client.exportAccount(it) }
+    }
+
     fun connected() = state.value.server.isNotEmpty()
     fun switchAccount(device: Device) = connect(true) { Json.encodeToString(device) }
 

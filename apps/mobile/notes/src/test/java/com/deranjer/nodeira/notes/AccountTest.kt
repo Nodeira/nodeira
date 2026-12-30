@@ -27,11 +27,14 @@ class AccountTest {
         val ca = requireNotNull(System.getenv("NODEIRA_LOGIN_CA"))
         val trust = Transport(Device(requireNotNull(url), "t".repeat(40), ca))
         val account = AccountLogin(url, trust.client.newBuilder())
-        var code = ""
-        val result = runBlocking { account.signIn { code = it } }
-        assertEquals(11, code.length)
+        val result = runBlocking { account.signIn("test", "example-only-long-password") }
         val session = Transport(result.copy(ca = ca))
         val page = session.exchange(Batch("", 0, emptyList()))
+        val bytes = java.io.ByteArrayOutputStream()
+        session.exportAccount(bytes)
+        java.util.zip.ZipInputStream(bytes.toByteArray().inputStream()).use {
+            assertEquals("manifest.json", it.nextEntry.name)
+        }
         session.logout()
         assertThrows(SyncError::class.java) { session.exchange(Batch("", 0, emptyList())) }
         assertEquals("Personal", page.changes.single().data.text("name"))

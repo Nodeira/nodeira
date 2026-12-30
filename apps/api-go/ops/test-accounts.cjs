@@ -48,6 +48,11 @@ async function exercise(browser) {
   await page.waitForFunction(()=>!document.querySelector("#devices").textContent.includes("Desktop"));
   assert.equal((await sync()).status(),401);
   assert.equal(await page.textContent("#signedInAs"),"Signed in as test");
+  const exported=page.waitForEvent("download");
+  await page.click("#exportAccount");
+  const archive=await exported;
+  assert.equal(archive.suggestedFilename(),"nodeira-account.zip");
+  assert.equal(await archive.failure(),null);
   await page.click("#switchAccount");
   await page.waitForSelector("#username");
   await page.fill("#username","second");

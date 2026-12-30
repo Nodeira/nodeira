@@ -43,6 +43,17 @@ class Transport(device: Device) {
             .callTimeout(30, TimeUnit.SECONDS).build()
     }
 
+    fun exportAccount(output: java.io.OutputStream) {
+        val url = endpoint.newBuilder().encodedPath("/v3/export").build()
+        val req = Request.Builder().url(url).header("Authorization", authorization).build()
+        client.newBuilder().readTimeout(30, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES)
+            .build().newCall(req).execute().use {
+                val body = requireNotNull(it.body)
+                check(it.code == 200 && it.header("Content-Type") == "application/zip")
+                check(body.contentLength() > 0 && body.byteStream().copyTo(output) == body.contentLength())
+            }
+    }
+
     fun logout() {
         val url = endpoint.newBuilder().encodedPath("/v3/auth/logout").build()
         val req = Request.Builder().url(url).header("Authorization", authorization)

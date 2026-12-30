@@ -81,7 +81,9 @@ func authorize(ctx context.Context, db *pgxpool.Pool, token string) (session, er
 		return session{}, nil
 	}
 	if err == nil && update {
-		tag, e := db.Exec(ctx, `UPDATE nodeira_pilot.devices SET last_seen_at=now() WHERE id=$1 AND revoked_at IS NULL`, u.ID)
+		tag, e := db.Exec(ctx, `UPDATE nodeira_pilot.devices SET last_seen_at=now(),
+          valid_until=CASE WHEN kind='native' AND valid_until IS NOT NULL THEN now()+interval '90 days' ELSE valid_until END
+          WHERE id=$1 AND revoked_at IS NULL AND (valid_until IS NULL OR valid_until>now())`, u.ID)
 		if e != nil || tag.RowsAffected() != 1 {
 			return session{}, e
 		}

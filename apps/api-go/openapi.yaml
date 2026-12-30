@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Nodeira private sync
-  version: 0.10.0
+  version: 0.10.1
   description: Go scopes each feed to the authenticated account. Account routes require the HTTPS Caddy listener. Web requests send a bearer handle and matching HttpOnly cookie. Native sessions use a bearer token.
 security:
   - device: []
@@ -48,6 +48,38 @@ paths:
         '200': {description: "JSON token handle and secure proof cookie"}
         '401': {description: "Invalid credentials"}
         '429': {description: "Rate limit exceeded"}
+  /v3/auth/native:
+    post:
+      summary: Sign in from a native client. Activity renews the 90-day inactivity period.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, device]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                device: {type: string, enum: [Desktop, Android]}
+      responses:
+        '200': {description: Native bearer token and server UUID}
+        '400': {description: Invalid device or browser origin}
+        '401': {description: Invalid credentials}
+        '429': {description: Rate limit exceeded}
+  /v3/export:
+    get:
+      summary: ZIP of all synced data and retained revisions in the authenticated account
+      responses:
+        '200':
+          description: Private unencrypted account archive
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '401': {description: Session required}
+        '429': {description: Export capacity reached}
+        '503': {description: Export failed}
   /v3/auth/start:
     post:
       summary: Request native approval for five minutes
@@ -158,7 +190,7 @@ paths:
         '204': {description: "Signed out"}
   /v3/backup:
     get:
-      summary: Download the latest verified PostgreSQL export
+      summary: Download a PostgreSQL export with a separate operator credential
       description: Requires a separate deployment backup token. The tar file contains sha256 and sync.dump. Partial requests are unsupported.
       security:
         - backup: []

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"io"
@@ -20,13 +21,18 @@ type backupDownload struct {
 
 func configuredBackup() (*backupDownload, error) {
 	root, token := os.Getenv("NODEIRA_EXPORT_ROOT"), os.Getenv("NODEIRA_DOWNLOAD_TOKEN")
-	if root == "" && token == "" {
+	if root == "" && token == "" && os.Getenv("NODEIRA_ON_DEMAND_BACKUP") != "1" {
 		return nil, nil
 	}
 	db := os.Getenv("NODEIRA_EXPORT_DB")
-	if !filepath.IsAbs(root) || !regexp.MustCompile("^[a-z_][a-z0-9_]{0,62}$").MatchString(db) ||
-		len(token) < 32 || len(token) > 256 || token == os.Getenv("NODEIRA_SYNC_TOKEN") || token == os.Getenv("NODEIRA_REMOTE_TOKEN") {
+	if len(token) < 32 || len(token) > 256 || token == os.Getenv("NODEIRA_SYNC_TOKEN") || token == os.Getenv("NODEIRA_REMOTE_TOKEN") {
 		return nil, errors.New("configure an absolute export root, database name and separate backup download token")
+	}
+	if os.Getenv("NODEIRA_ON_DEMAND_BACKUP") == "1" {
+		return &backupDownload{token: token}, nil
+	}
+	if !filepath.IsAbs(root) || !regexp.MustCompile("^[a-z_][a-z0-9_]{0,62}$").MatchString(db) {
+		return nil, errors.New("invalid backup location")
 	}
 	return &backupDownload{filepath.Join(root, db+".tar"), token}, nil
 }
@@ -43,6 +49,12 @@ func (b *backupDownload) serve(w http.ResponseWriter, r *http.Request, token str
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && !(r.Method == http.MethodPost && r.URL.Path == "/backups") {
 		w.Header().Set("Allow", "GET, HEAD")
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if b.path == "" {
+		archiveResponse(w, r, backupSlots, "nodeira-backup.tar", "application/x-tar", func(ctx context.Context, out io.Writer) error {
+			return dumpDatabase(ctx, out, os.Getenv("NODEIRA_DATABASE_URL"))
+		})
 		return
 	}
 	// A concurrent refresh atomically replaces the directory entry. Serve the

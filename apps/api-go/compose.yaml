@@ -19,6 +19,7 @@ services:
       retries: 15
     stop_grace_period: 60s
   sync:
+    tmpfs: ["/tmp:mode=1777"]
     build: .
     image: nodeira-sync:${NODEIRA_VERSION:-local}
     restart: unless-stopped

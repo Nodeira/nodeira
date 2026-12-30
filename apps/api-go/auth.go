@@ -86,13 +86,13 @@ func (a *authService) public(db *pgxpool.Pool, w http.ResponseWriter, r *http.Re
 		} else {
 			a.oidc.handle(db, w, r)
 		}
-	case "/v3/auth/login", "/v3/auth/start", "/v3/auth/poll":
+	case "/v3/auth/login", "/v3/auth/native", "/v3/auth/start", "/v3/auth/poll":
 		req, ok := a.read(w, r)
 		if !ok {
 			return true
 		}
 		switch r.URL.Path {
-		case "/v3/auth/login":
+		case "/v3/auth/login", "/v3/auth/native":
 			a.login(db, w, r, req)
 		case "/v3/auth/start":
 			a.start(w, req)
@@ -106,6 +106,11 @@ func (a *authService) public(db *pgxpool.Pool, w http.ResponseWriter, r *http.Re
 }
 
 func (a *authService) login(db *pgxpool.Pool, w http.ResponseWriter, r *http.Request, req authRequest) {
+	native := r.URL.Path == "/v3/auth/native"
+	if native && (r.Header.Get("Origin") != "" || (req.Device != "Desktop" && req.Device != "Android")) {
+		w.WriteHeader(400)
+		return
+	}
 	name := strings.ToLower(strings.TrimSpace(req.Username))
 	if !accountName.MatchString(name) || len(req.Password) > 1024 {
 		w.WriteHeader(401)
@@ -131,6 +136,26 @@ func (a *authService) login(db *pgxpool.Pool, w http.ResponseWriter, r *http.Req
 	}
 	if !verifyPassword(req.Password, hash) || err != nil {
 		w.WriteHeader(401)
+		return
+	}
+	if native {
+		token := rand.Text() + rand.Text()
+		var feed string
+		// Recheck the password verifier at issuance in case of a concurrent reset.
+		err = db.QueryRow(r.Context(), `WITH issued AS (
+          INSERT INTO nodeira_pilot.devices(account_id,label,kind,digest,valid_until)
+          SELECT id,$2,'native',$3,now()+interval '90 days' FROM nodeira_pilot.accounts
+          WHERE id=$1 AND password_hash=$4 RETURNING account_id
+        ) SELECT server_id::text FROM nodeira_pilot.feed JOIN issued USING(account_id)`, id, req.Device, digest(token), hash).Scan(&feed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			w.WriteHeader(401)
+			return
+		}
+		if err != nil {
+			databaseFailure(w, r, err)
+			return
+		}
+		replyJSON(w, map[string]string{"token": token, "server": feed})
 		return
 	}
 	token, err := webSession(db, w, r, id, hash, req.Remember)

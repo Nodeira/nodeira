@@ -47,6 +47,26 @@ export function accounts(login) {
     sessions().catch(err=>message(err.message));
   }
   $("account").onclick=manage;
+  $("exportAccount").onclick=async()=>{
+    const button=$("exportAccount");
+    button.disabled=true;
+    message("Preparing your export…");
+    try {
+      const response=await fetch("/v3/export",{cache:"no-store",redirect:"error",headers:{Authorization:"Bearer "+token}});
+      if(!response.ok || response.headers.get("Content-Type")!=="application/zip")
+        throw Error("Export unavailable. Check your session and try again.");
+      const blob=await response.blob();
+      if(!blob.size || blob.size!==Number(response.headers.get("Content-Length")))
+        throw Error("Incomplete export. Please retry.");
+      const link=document.createElement("a");
+      link.download="nodeira-account.zip";
+      link.href=URL.createObjectURL(blob);
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      message("Download started. Store this unencrypted ZIP privately.");
+    } catch(err) { message(err.message); }
+    finally { button.disabled=false; }
+  };
   $("authorizeDevice").onsubmit=async event=>{
     event.preventDefault();
     try {
