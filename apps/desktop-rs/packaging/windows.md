@@ -8,8 +8,8 @@ Open Nodeira.exe to start a local Personal vault. Your data stays under
 %LOCALAPPDATA%\nodeira-native, separate from the extracted app.
 
 Account sign-in (requires an account-enabled Go server)
-Select Sign in, enter the HTTPS origin and choose Continue. Copy the code
-and open the browser. Sign in and approve the code on your own server.
+Select Sign in and enter your trusted HTTPS server, username and password.
+Sync automatically extends the session. Your password is not saved.
 Select Account to switch or sign out. Each account has a separate offline
 copy. Sign back in to sync pending edits. Sign-out on this PC leaves your
 browser signed in. If offline, revoke the session in the web app later.

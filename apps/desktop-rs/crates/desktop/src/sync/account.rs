@@ -1,4 +1,4 @@
-//! The browser handles both password and OIDC sign-in. Only a device session
+//! Passwords are used once over HTTPS. Only a revocable device session
 //! is saved here. The feed UUID selects an independent on-disk replica.
 use super::{Client, Device, Result};
 use crate::{Desktop, egui};
@@ -82,82 +82,67 @@ fn validate(origin: &str) -> Result<()> {
     }
     Ok(())
 }
-enum Event {
-    Code(String),
-    Ready(Account),
-    Failed(String),
-}
-fn sign_in(origin: &str, send: &mpsc::Sender<Event>, stop: &mpsc::Receiver<()>) -> Result<()> {
-    validate(origin)?;
+type LoginResult = std::result::Result<Account, String>;
+
+fn sign_in(origin: &str, username: &str, password: &str) -> LoginResult {
+    validate(origin).map_err(|_| "Enter the HTTPS server address without a path.")?;
     let agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .proxy(None)
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(Duration::from_secs(20)))
         .build()
         .new_agent();
-    authenticate(origin, &agent, send, stop)
+    authenticate(origin, &agent, username, password)
 }
-fn authenticate(
-    origin: &str,
-    agent: &ureq::Agent,
-    send: &mpsc::Sender<Event>,
-    stop: &mpsc::Receiver<()>,
-) -> Result<()> {
-    let post = |action: &str, bytes: &[u8]| {
-        agent
-            .post(format!("{origin}/v3/auth/{action}"))
-            .header("Content-Type", "application/json")
-            .send(bytes)
-    };
-    let pending = post("start", br#"{"device":"Desktop"}"#)?
+
+fn authenticate(origin: &str, agent: &ureq::Agent, username: &str, password: &str) -> LoginResult {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "device":"Desktop", "username":username.trim(), "password":password
+    }))
+    .map_err(|_| "Could not prepare sign-in.")?;
+    let mut response = agent
+        .post(format!("{origin}/v3/auth/native"))
+        .header("Content-Type", "application/json")
+        .send(body.as_slice())
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(401) => "Check your username and password.",
+            ureq::Error::StatusCode(429) => "Too many attempts. Try again in a minute.",
+            ureq::Error::StatusCode(404) => "This server needs an update for direct sign-in.",
+            _ => "Sign-in failed. Check your connection and HTTPS server address.",
+        })?;
+    if response.status() != 200 {
+        return Err("Unexpected sign-in response.".into());
+    }
+    let bytes = response
         .body_mut()
         .with_config()
         .limit(2048)
-        .read_to_vec()?;
-    let data: serde_json::Value = serde_json::from_slice(&pending)?;
-    let code = data["code"]
-        .as_str()
-        .filter(|c| c.len() == 10 && c.bytes().all(|b| b.is_ascii_alphanumeric()))
-        .ok_or("Unexpected device code")?;
-    send.send(Event::Code(format!("{}-{}", &code[..5], &code[5..])))
-        .map_err(|_| "Cancelled")?;
-    for _ in 0..100 {
-        if !matches!(
-            stop.recv_timeout(Duration::from_secs(3)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ) {
-            return Ok(());
-        }
-        let mut response = post("poll", &pending)?;
-        if response.status() == 202 {
-            continue;
-        }
-        let body: serde_json::Value = serde_json::from_slice(
-            &response
-                .body_mut()
-                .with_config()
-                .limit(2048)
-                .read_to_vec()?,
-        )?;
-        let account = Account {
-            url: origin.into(),
-            token: body["token"].as_str().ok_or("No device token")?.into(),
-            server: serde_json::from_value(body["server"].clone())?,
-        };
-        account.client()?;
-        send.send(Event::Ready(account)).map_err(|_| "Cancelled")?;
-        return Ok(());
+        .read_to_vec()
+        .map_err(|_| "Invalid sign-in response.")?;
+    #[derive(Deserialize)]
+    struct Session {
+        token: String,
+        server: nodeira_document::Uuid,
     }
-    Err("Code expired".into())
+    let session: Session =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid sign-in response.")?;
+    let account = Account {
+        url: origin.into(),
+        token: session.token,
+        server: session.server,
+    };
+    account.client().map_err(|_| "Invalid session.")?;
+    Ok(account)
 }
 #[derive(Default)]
 pub(crate) struct Login {
     pub(crate) open: bool,
     pub(crate) active: bool,
     pub(crate) origin: String,
-    code: String,
+    username: String,
+    password: String,
     error: String,
-    pending: Option<(mpsc::Receiver<Event>, mpsc::Sender<()>)>,
+    pending: Option<mpsc::Receiver<LoginResult>>,
 }
 
 fn revoke(client: Client) {
@@ -220,21 +205,21 @@ impl Desktop {
         let mut ready = None;
         let mut logout = false;
         let login = &mut self.login;
-        if let Some((rx, _)) = &login.pending {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if let Some(rx) = &login.pending {
+            ctx.request_repaint_after(Duration::from_millis(150));
             match rx.try_recv() {
-                Ok(Event::Code(code)) => login.code = code,
-                Ok(Event::Ready(account)) => {
-                    ready = Some(account);
+                Ok(result) => {
                     login.pending = None;
-                    login.code.clear();
+                    match result {
+                        Ok(account) => ready = Some(account),
+                        Err(e) => login.error = e,
+                    }
                 }
-                Ok(Event::Failed(error)) => {
-                    login.error = error;
+                Err(mpsc::TryRecvError::Disconnected) => {
                     login.pending = None;
-                    login.code.clear();
+                    login.error = "Sign-in interrupted. Try again.".into();
                 }
-                Err(_) => {}
+                Err(mpsc::TryRecvError::Empty) => {}
             }
         }
         let response = egui::Modal::new(egui::Id::unique("account")).show(ctx, |ui| {
@@ -261,35 +246,50 @@ impl Desktop {
                 egui::TextEdit::singleline(&mut login.origin)
                     .hint_text("https://notes.example.org"),
             );
+            let enabled = login.pending.is_none() && ready.is_none();
+            ui.label("Username");
+            ui.add_enabled(
+                enabled,
+                egui::TextEdit::singleline(&mut login.username).desired_width(f32::INFINITY),
+            );
+            ui.label("Password");
+            let field = ui.add_enabled(
+                enabled,
+                egui::TextEdit::singleline(&mut login.password)
+                    .password(true)
+                    .desired_width(f32::INFINITY),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if !login.error.is_empty() {
                 ui.colored_label(egui::Color32::LIGHT_RED, &login.error);
             }
-            if login.pending.is_none() {
-                ui.label("Sign in with your password in the browser. Local notes stay separate.");
-                if ui.button("Continue").clicked() {
+            if enabled {
+                let complete = !login.origin.trim().is_empty()
+                    && !login.username.trim().is_empty()
+                    && !login.password.is_empty();
+                if ui
+                    .add_enabled(complete, egui::Button::new("Sign in"))
+                    .clicked()
+                    || (complete && enter)
+                {
                     login.error.clear();
                     login.origin = login.origin.trim().trim_end_matches('/').to_owned();
                     let origin = login.origin.clone();
+                    let username = login.username.clone();
+                    let password = std::mem::take(&mut login.password);
                     let (tx, rx) = mpsc::channel();
-                    let (cancel, stop) = mpsc::channel();
-                    login.pending = Some((rx, cancel));
+                    login.pending = Some(rx);
                     std::thread::spawn(move || {
-                        if let Err(e) = sign_in(&origin, &tx, &stop) {
-                            let _ = tx.send(Event::Failed(e.to_string()));
+                        if let Err(mpsc::SendError(Ok(account))) =
+                            tx.send(sign_in(&origin, &username, &password))
+                            && let Ok(client) = account.client()
+                        {
+                            revoke(client);
                         }
                     });
                 }
-            } else if login.code.is_empty() {
-                ui.spinner();
             } else {
-                ui.heading(&login.code);
-                ui.label(
-                    "Enter this code in the browser within five minutes to approve this computer.",
-                );
-                if ui.button("Copy code and open browser").clicked() {
-                    ctx.copy_text(login.code.clone());
-                    ctx.open_url(egui::OpenUrl::new_tab(format!("{}/#connect", login.origin)));
-                }
+                ui.spinner();
             }
             if ui.button("Cancel").clicked() {
                 login.open = false;
@@ -306,7 +306,8 @@ impl Desktop {
         }
         if !login.open {
             login.pending = None;
-            login.code.clear();
+            login.password.clear();
+            login.username.clear();
             login.error.clear();
             return;
         }
@@ -330,13 +331,7 @@ mod tests {
             token: "t".repeat(40),
             ca: Some(ca.clone()),
         })?;
-        let (send, events) = mpsc::channel();
-        let (_keep, stop) = mpsc::channel();
-        authenticate(&url, &client.agent, &send, &stop)?;
-        assert!(matches!(events.recv()?, Event::Code(_)));
-        let Event::Ready(account) = events.recv()? else {
-            panic!("missing session")
-        };
+        let account = authenticate(&url, &client.agent, "test", "example-only-long-password")?;
         let signed = Client::new(Device {
             url,
             token: account.token,
