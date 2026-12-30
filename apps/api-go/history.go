@@ -36,8 +36,8 @@ func (s server) history(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		var body []byte
 		err = s.db.QueryRow(r.Context(), `SELECT payload FROM nodeira_pilot.versions
-      WHERE id=$1 AND vault<>id AND seq=$2 AND EXISTS
-      (SELECT FROM nodeira_pilot.feed WHERE server_id=$3)`, id, rev, serverID).Scan(&body)
+      WHERE account_id=$4 AND id=$1 AND vault<>id AND seq=$2 AND EXISTS
+      (SELECT FROM nodeira_pilot.feed WHERE account_id=$4 AND server_id=$3)`, id, rev, serverID, s.user.Account).Scan(&body)
 		if errors.Is(err, pgx.ErrNoRows) {
 			w.WriteHeader(404)
 			return
@@ -53,8 +53,8 @@ func (s server) history(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `SELECT seq,created_at FROM nodeira_pilot.versions
-    WHERE id=$1 AND vault<>id AND EXISTS (SELECT FROM nodeira_pilot.feed WHERE server_id=$2)
-    ORDER BY seq DESC LIMIT 50`, id, serverID)
+    WHERE account_id=$3 AND id=$1 AND vault<>id AND EXISTS (SELECT FROM nodeira_pilot.feed WHERE account_id=$3 AND server_id=$2)
+    ORDER BY seq DESC LIMIT 50`, id, serverID, s.user.Account)
 	if err != nil {
 		w.WriteHeader(503)
 		return

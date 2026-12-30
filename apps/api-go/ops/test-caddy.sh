@@ -21,20 +21,25 @@ cleanup() {
     if [[ -z ${NODEIRA_TEST_IMAGE:-} ]]; then docker image rm "$NODEIRA_IMAGE" >/dev/null; fi
     rm -rf -- "$tmp"
 }
-python3 ops/caddy-stack.py > "$tmp/stack.json"
+python3 ops/caddy-stack.py --data-root "$NODEIRA_DATA_ROOT" > "$tmp/stack.json"
 python3 - "$tmp/stack.json" "$project" <<'PY'
 import json, sys
 path, network = sys.argv[1:]
 stack = json.load(open(path))
 assert stack["networks"]["web"] == {"external":True,"name":"web"}
 assert stack["networks"]["default"]["internal"]
+assert "configs" not in stack
 stack["networks"]["web"]["name"] = network
 for name, service in stack["services"].items():
+    assert "configs" not in service
+    for mount in service["volumes"]:
+        assert mount["source"].startswith(path.rsplit("/", 1)[0] + "/output/")
     assert not service.get("ports") and service.get("network_mode") != "host"
     assert ("web" in service.get("networks", [])) == (name == "sync")
 with open(path,"w") as output:
     json.dump(stack,output)
 PY
+export NODEIRA_BOOTSTRAP_USER=owner NODEIRA_BOOTSTRAP_PASSWORD="$(openssl rand -hex 24)"
 stack config -q
 if [[ -z ${NODEIRA_TEST_IMAGE:-} ]]; then docker build -q --network=none -t "$NODEIRA_IMAGE" .; fi
 docker network create "$project" >/dev/null
@@ -78,3 +83,10 @@ test "$(exchange "$token")" = 200
 request -f -H "Origin: $url" --data-binary @- "$url/backups" -o "$tmp/archive.tar" < <(printf "token=%s" "$NODEIRA_DOWNLOAD_TOKEN")
 python3 ops/unpack.py "$tmp/archive.tar" "$tmp/archive"
 echo "Caddy HTTPS, isolation, device authentication, and browser backup download passed"
+password=$NODEIRA_BOOTSTRAP_PASSWORD
+request -f -H 'Content-Type: application/json' -H "Origin: $url" -c "$tmp/cookies" --data-binary @- "$url/v3/auth/login" -o "$tmp/login" < <(printf '{"username":"owner","password":"%s"}' "$password")
+handle=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])' < "$tmp/login")
+test "$(exchange "$handle")" = 401
+request -f -b "$tmp/cookies" -H 'Content-Type: application/json' -H "Origin: $url" -H @- -d '{}' "$url/v3/auth/sessions" -o "$tmp/sessions" <<<"Authorization: Bearer $handle"
+grep -q Browser "$tmp/sessions"
+echo "Account login and browser session binding passed"

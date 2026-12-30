@@ -1,10 +1,10 @@
 # Per-page sync and browser workspace
 
-One Go service, a PostgreSQL 17 database, Rust desktops and [Nodeira Notes for Android](../mobile/notes/README.md) share a personal workspace. The host runs the service. Each device needs tailnet access to the host and its own credentials. The legacy web, Electron and original Android clients still use the existing API.
+The Go service stores accounts, vaults, notes and attachments in PostgreSQL 17. Web, Rust desktop and Android clients keep offline replicas. See [account sign-in and migration](ops/accounts.md) for local passwords, optional OpenID Connect and session management over Caddy HTTPS. The legacy web, Electron and original Android clients still use the existing API.
 
 See the [OpenAPI contract](openapi.yaml), [Linux Compose deployment](ops/deploy.md) and [backup and recovery drill](ops/README.md).
 
-For new installations use [individual device credentials](ops/deploy.md#optional-private-remote-access). The instructions below for shared remote access apply to the legacy pilot only.
+For private tailnet installations use [individual device credentials](ops/deploy.md#optional-private-remote-access). The instructions below for shared remote access apply to the legacy pilot only.
 
 ## Browser workspace
 

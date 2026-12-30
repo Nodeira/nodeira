@@ -23,6 +23,8 @@ import (
 var schema string
 
 type server struct {
+	auth     *authService
+	user     session
 	releases releases
 	db       *pgxpool.Pool
 	token    string
@@ -104,7 +106,14 @@ func run(ctx context.Context) error {
 		if !validPublicHost(host) || os.Getenv("NODEIRA_LISTEN_TLS") != "" || os.Getenv("NODEIRA_INDIVIDUAL_DEVICES") != "1" || os.Getenv("NODEIRA_REMOTE_TOKEN") != "" {
 			return errors.New("Caddy requires a DNS hostname, individual devices and no other remote listener")
 		}
-		public := server{db: db, remote: true, backup: backup, releases: configuredReleases()}
+		var auth *authService
+		if len(os.Args) == 1 {
+			auth, err = configureAuth(ctx, "https://"+host)
+			if err != nil {
+				return err
+			}
+		}
+		public := server{auth: auth, db: db, remote: true, backup: backup, releases: configuredReleases()}
 		listeners = append(listeners, endpoint(":3001", caddyHandler(host, public)))
 	} else if addr := os.Getenv("NODEIRA_LISTEN_TLS"); addr != "" {
 		remote, err := remoteEndpoint(addr, db, backup)
@@ -119,10 +128,18 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("database startup: %w", err)
 	}
 	if len(os.Args) > 1 {
+		if os.Args[1] == "accounts" {
+			return manageAccount(startup, db, os.Args[2:])
+		}
 		if os.Args[1] != "devices" || len(listeners) != 2 || os.Getenv("NODEIRA_INDIVIDUAL_DEVICES") != "1" {
 			return errors.New("expected devices command with individual remote access enabled")
 		}
 		return manage(startup, db, os.Args[2:])
+	}
+	if os.Getenv("NODEIRA_PUBLIC_HOST") != "" {
+		if err := bootstrapOwner(startup, db, os.Getenv("NODEIRA_BOOTSTRAP_USER"), os.Getenv("NODEIRA_BOOTSTRAP_PASSWORD")); err != nil {
+			return fmt.Errorf("owner initialization: %w", err)
+		}
 	}
 	return serve(ctx, listeners)
 }
@@ -156,7 +173,7 @@ func probes(s server) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		var cursor int64
-		if err := s.db.QueryRow(ctx, "SELECT cursor FROM nodeira_pilot.feed WHERE singleton").Scan(&cursor); err != nil {
+		if err := s.db.QueryRow(ctx, "SELECT cursor FROM nodeira_pilot.feed WHERE account_id=$1", ownerID).Scan(&cursor); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -222,7 +239,7 @@ func upgrade(ctx context.Context, db *pgxpool.Pool) error {
         )`); err != nil {
 		return err
 	}
-	migrations := []string{schema, devicesSchema}
+	migrations := []string{schema, devicesSchema, accountsSchema}
 	var version, count int
 	if err = tx.QueryRow(ctx, "SELECT coalesce(max(version),0),count(*) FROM nodeira_pilot.migrations").Scan(&version, &count); err != nil {
 		return err

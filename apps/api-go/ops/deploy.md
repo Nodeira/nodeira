@@ -1,6 +1,9 @@
 # Linux personal sync installation
 
-This is a single-owner deployment. Only one installation should write to a given database. This stack creates a new volume. It does not import or replace another deployment. Keep the current service on its existing host while rehearsing with a separate host and fresh client profiles.
+[Account sign-in, offline notes and migration](accounts.md) for the Go service, web, Rust desktop and Android.
+
+
+The private installation below uses owner device credentials. Only one installation should write to a given database. This stack creates a new volume. It does not import or replace another deployment. Keep the current service on its existing host while rehearsing with a separate host and fresh client profiles.
 
 ## Fresh host
 
@@ -68,12 +71,23 @@ Use `docker compose logs sync` and monitor `/healthz` for process liveness and `
 
 ## Public HTTPS with Caddy
 
-Run `python3 ops/caddy-stack.py > /tmp/nodeira-caddy.json` from `apps/api-go`. Use its output as the single Compose file in a **new** Vigara project named `nodeira-native`. The generator reads the same PostgreSQL and export configuration as the private stack without interpolating credentials. JSON is valid YAML. Do not deploy the private file alongside this one.
+Run `python3 ops/caddy-stack.py > /tmp/nodeira-caddy.json` from `apps/api-go`. Use its output as the single Compose file in a **new** Vigara project named `nodeira-native`. The generator reads the same PostgreSQL and export configuration as the private stack without interpolating credentials. JSON is valid YAML. Do not deploy the private file alongside this one. The generator uses literal bind paths and writes the SQL and backup scripts inside the containers because the Vigara agent rejects Compose configs. For an isolated rehearsal, use `--data-root /absolute/disposable/directory`.
+
+For the deployed project, run the following on the Docker host in a private shell when ready to pair. Each invocation creates a new credential. Transfer the files privately and remove the phone image after scanning.
+
+```sh
+umask 077
+pairing=$(mktemp -d)
+docker exec nodeira-native-sync /nodeira-sync devices issue Browser > "$pairing/browser.json"
+docker exec nodeira-native-sync /nodeira-sync devices issue Laptop > "$pairing/nodeira-device.json"
+docker exec nodeira-native-sync /nodeira-sync devices qr Phone > "$pairing/phone.png"
+printf 'Pairing files in %s\n' "$pairing"
+```
 
 - Set `NODEIRA_PUBLIC_HOST` to a dedicated lowercase DNS name without a scheme, path or port. The host must resolve to the existing Caddy entry point. Use the external Docker network `web` with Caddy Docker Proxy. Only sync joins that network. No host ports are published. The generated stack uses named containers. It mounts the live database at `/mnt/data/nodeira-native/db` and verified archives at `/mnt/data/nodeira-native/exports`. Use the verified tar file for recovery even when the host backup includes the live database directory. Caddy forwards HTTPS requests to HTTP port 3001 over this trusted Docker network. Keep untrusted workloads off it.
 - Set `NODEIRA_IMAGE` to the tested GHCR digest from the publish job. Generate and preserve the four independent hex credentials described below. The local token works only on loopback inside the sync container. The public endpoint requires a separate credential per device for sync and the independent download token for backups. The web shell and local-only editor are public.
 - Check the rendered labels, internal database network, export mount and lack of host ports in the preview. Rehearse with `NODEIRA_TEST_IMAGE=... bash ops/test-caddy.sh` using the locally available image. It runs an isolated Caddy instance using an internal test certificate. In production verify ordinary public certificate trust and DNS from outside the LAN before pairing.
-- Run `/nodeira-sync devices issue Browser` or `/nodeira-sync devices issue Laptop` inside the sync container using a private terminal. Save each result separately. For Android use `/nodeira-sync devices qr Phone` and redirect the PNG to a private file. Do not put credentials in logs or chat. Caddy profiles omit the private CA. Open the exact public URL and choose the browser device JSON. Use Android build 15 or later. Confirm a test edit reaches another device.
+- Run `/nodeira-sync devices issue Browser` or `/nodeira-sync devices issue Laptop` inside the sync container using a private terminal. Save each result separately. For Android use `/nodeira-sync devices qr Phone` and redirect the PNG to a private file. Do not put credentials in logs or chat. Caddy profiles omit the private CA. Open the exact public URL and choose the browser device JSON. Use Android build 16 or later. Confirm a test edit reaches another device.
 - Use `python3 ops/monitor.py nodeira-native --public-host notes.example.org` with the real name, including in the timer service. Check public HTTPS and renewal at Caddy. The private certificate rotation procedure below applies only to the Tailscale variant. Verify an off-host restore before moving personal notes.
 
 ## Vigara deployment

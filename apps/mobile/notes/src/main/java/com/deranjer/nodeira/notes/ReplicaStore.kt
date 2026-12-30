@@ -10,10 +10,10 @@ import kotlinx.serialization.*
 import kotlinx.serialization.json.Json
 
 /** Single writer, called under Notebook's disk mutex after the initial load. */
-internal class ReplicaStore(context: Context) : SQLiteOpenHelper(
-    context, File(context.noBackupFilesDir, "notes.sqlite3").absolutePath, null, 1
+internal class ReplicaStore(context: Context, profile: String = "") : SQLiteOpenHelper(
+    context, File(context.noBackupFilesDir, profile + "notes.sqlite3").absolutePath, null, 1
 ) {
-    private val legacy = AtomicFile(File(context.noBackupFilesDir, "replica.json"))
+    private val legacy = AtomicFile(File(context.noBackupFilesDir, profile + "replica.json"))
     private var committed: Replica? = null
 
     override fun onCreate(db: SQLiteDatabase) {

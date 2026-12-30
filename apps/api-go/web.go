@@ -18,7 +18,7 @@ import (
 var browser embed.FS
 var backups = template.Must(template.ParseFS(browser, "web/backups.html"))
 
-var shellPaths = []string{"/", "/app.css", "/app.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
+var shellPaths = []string{"/", "/app.css", "/app.js", "/accounts.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
 var shellBuild, worker = buildWorker()
 
 func webFile(path string) []byte {

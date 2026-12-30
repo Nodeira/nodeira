@@ -20,7 +20,7 @@ class Transport(device: Device) {
         require(it.username.isEmpty() && it.password.isEmpty() && device.token.length >= 32)
     }.newBuilder().addPathSegments("v3/sync").build()
     private val authorization = "Bearer ${device.token}"
-    private val client: OkHttpClient
+    internal val client: OkHttpClient
 
     init {
         val builder = OkHttpClient.Builder()
@@ -41,6 +41,13 @@ class Transport(device: Device) {
         client = builder
             .followRedirects(false).followSslRedirects(false)
             .callTimeout(30, TimeUnit.SECONDS).build()
+    }
+
+    fun logout() {
+        val url = endpoint.newBuilder().encodedPath("/v3/auth/logout").build()
+        val req = Request.Builder().url(url).header("Authorization", authorization)
+            .post("{}".toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().close()
     }
 
     private fun asset(id: String): Request.Builder {
@@ -108,7 +115,7 @@ class Transport(device: Device) {
         val page = client.newCall(req).execute().use {
             if (batch.changes.isNotEmpty() && it.code in setOf(400, 413)) throw RejectedUpload()
             if (it.code != 200) throw SyncError(when (it.code) {
-                401 -> "Pairing expired. Import a new device file."
+                401 -> "Session expired. Sign in again or import a new device file."
                 409 -> "This profile belongs to a different server."
                 else -> "Sync failed (HTTP ${it.code})"
             })

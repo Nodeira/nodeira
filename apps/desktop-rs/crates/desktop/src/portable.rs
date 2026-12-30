@@ -97,6 +97,8 @@ fn transfer(from: &Path, to: &mut File) -> Result<String> {
 pub(super) fn flush(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
 }
 
@@ -137,6 +139,8 @@ fn export(root: &Path, v: &Vault, parent: &Path) -> Result<PathBuf> {
     let mut seal = File::create_new(dir.join("manifest.sha256"))?;
     seal.write_all(digest.as_bytes())?;
     seal.sync_all()?;
+    // Windows refuses to move a directory containing an open file.
+    drop(seal);
     flush(dir)?;
     let dest = parent.join(format!("nodeira-{}", Uuid::new_v4()));
     fs::rename(dir, &dest)?;

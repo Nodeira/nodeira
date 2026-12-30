@@ -205,3 +205,16 @@ dialog label{font-size:18px;font-weight:bold}
 #mdBuffers>*{flex:1 1 320px;min-width:0;padding:16px;border-radius:8px;background:var(--rail);max-height:55dvh;overflow:auto}
 #mdText{min-height:42dvh}
 #mdCompare pre,#mdPreview pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+#login {width:min(100%,440px)}
+#accountLogin {display:grid;gap:14px;padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+#accountLogin p,#sessions p {margin:0 0 10px}
+#accountLogin input:not([type=checkbox]),#code {margin-top:5px}
+#accountLogin input[type=checkbox] {width:auto;accent-color:var(--accent)}
+#sso {text-align:center;color:var(--accent)}
+#devices .row {justify-content:space-between;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:8px 0}
+#sessions h2 {margin-top:0}
+#sessions {max-height:90dvh;overflow:auto}
+#sessions img {display:block;margin:auto}
+#code {text-transform:uppercase;letter-spacing:.12em}
+#accountMessage {color:var(--accent)}

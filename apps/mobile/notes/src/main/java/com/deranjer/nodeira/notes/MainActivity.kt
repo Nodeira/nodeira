@@ -53,12 +53,20 @@ class MainActivity : PrivateActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        val book = (application as NotesApp).book
+        val app = application as NotesApp
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Night,
                 surface = Panel, onSurface = Ink, onBackground = Ink, onPrimary = Night)) {
                 Surface(color = Night, modifier = Modifier.fillMaxSize()) {
-                    PrivateContent { App(book) }
+                    PrivateContent {
+                        val book by app.active.collectAsStateWithLifecycle()
+                        key(book) {
+                            val ready by book.ready.collectAsStateWithLifecycle()
+                            val issue by book.diskError.collectAsStateWithLifecycle()
+                            if (!ready && issue == null) CircularProgressIndicator(Modifier.padding(32.dp))
+                            else key(book.profile) { App(book) }
+                        }
+                    }
                 }
             }
         }
@@ -95,6 +103,8 @@ class MainActivity : PrivateActivity() {
             text = { Text(status.message) }, confirmButton = { if (done) TextButton(dismiss) { Text("OK") } })
     }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { it.contents?.let(book::scan) }
+    var account by remember { mutableStateOf(false) }
+    if (account) AccountDialog(book) { account = false }
     var pairing by rememberSaveable { mutableStateOf(false) }
     val pair = { pairing = true }
     if (pairing) AlertDialog(
@@ -161,15 +171,18 @@ class MainActivity : PrivateActivity() {
             Row(Modifier.fillMaxWidth().background(Color(0xFF412E27)).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(issue, Modifier.weight(1f), fontSize = 13.sp, color = Peach)
-                TextButton(onClick = if (state.server.isEmpty() || issue.contains("Pairing")) pair else book::retry) {
+                TextButton(onClick = if (issue.contains("Sign in")) ({ account = true }) else if (state.server.isEmpty() || issue.contains("Pairing")) pair else book::retry) {
                     Text("Retry")
                 }
             }
         }
         when {
             !ready -> CircularProgressIndicator(Modifier.padding(32.dp))
-            state.server.isEmpty() -> PairScreen(busy, pair)
-            vault == null -> Text("Create a vault on desktop to get started.", Modifier.padding(24.dp))
+            state.server.isEmpty() -> PairScreen(busy, pair) { account = true }
+            vault == null -> Column(Modifier.padding(24.dp)) {
+                Text("Create a vault on desktop to get started.")
+                TextButton(onClick = { account = true }) { Text("Account") }
+            }
             data != null && row?.conflict != true && data.hiddenIn(vault.hiddenFolders()) -> {
                 Column(Modifier.padding(24.dp)) {
                     Text("This note or its folder is in Trash.")
@@ -187,7 +200,7 @@ class MainActivity : PrivateActivity() {
                     calendar = day
                     opened = book.openPlugin(vault.text("vault"), daily, day)
                 })
-            else -> Library(book, state, vaults, vault, busy, issue != null, pair = pair, retry = book::retry,
+            else -> Library(book, state, vaults, vault, busy, issue != null, accountLogin = { account = true }, pair = pair, retry = book::retry,
                 exportRecovery = { explainExport = true }, showTrash = { trash = true }, trashFolder = { book.folderTrash(vault.text("vault"), it, true) },
                 onVault = { selected = it; calendar = null },
                 plugins = plugins,
@@ -215,7 +228,7 @@ class MainActivity : PrivateActivity() {
     }
 }
 
-@Composable fun PairScreen(busy: Boolean, pair: () -> Unit) {
+@Composable fun PairScreen(busy: Boolean, pair: () -> Unit, signIn: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(26.dp),
         verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,12 +240,11 @@ class MainActivity : PrivateActivity() {
         Spacer(Modifier.height(16.dp))
         Text("Connect to your server to open your vaults. You can keep writing offline after the first sync.", color = Soft, lineHeight = 24.sp)
         Spacer(Modifier.height(28.dp))
-        Column(Modifier.fillMaxWidth().background(Panel, shape).padding(19.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row { Icon(Icons.Outlined.VpnLock, null, tint = Mint); Text("Use an invitation from your HTTPS server.", Modifier.padding(start = 14.dp)) }
-            Row { Icon(Icons.Outlined.FolderOpen, null, tint = Mint); Text("Generate a private QR code or invitation file on your server. It expires in ten minutes.", Modifier.padding(start = 14.dp)) }
+        Button(onClick = signIn, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = shape) {
+            Text("Sign in", fontSize = 16.sp)
         }
-        Spacer(Modifier.height(26.dp))
-        Button(onClick = pair, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = shape) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = pair, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp), shape = shape) {
             Text(if (busy) "Connecting…" else "Pair this phone", fontSize = 16.sp)
         }
     }
@@ -244,7 +256,7 @@ class MainActivity : PrivateActivity() {
 
 @Composable fun Library(
     book: Notebook, state: Replica, vaults: List<JsonObject>, vault: JsonObject, busy: Boolean, offline: Boolean,
-    exportRecovery: () -> Unit, showTrash: () -> Unit, trashFolder: (String) -> Unit, pair: () -> Unit, retry: () -> Unit, onVault: (String) -> Unit,
+    exportRecovery: () -> Unit, showTrash: () -> Unit, trashFolder: (String) -> Unit, accountLogin: () -> Unit, pair: () -> Unit, retry: () -> Unit, onVault: (String) -> Unit,
     plugins: Map<String, PagePlugin>, onPlugin: (PagePlugin) -> Unit,
     onSettings: (PagePlugin) -> Unit, onCalendar: (PagePlugin) -> Unit, onOpen: (String) -> Unit, onCreate: (String?) -> Unit
 ) {
@@ -314,6 +326,7 @@ class MainActivity : PrivateActivity() {
                         DropdownMenuItem(text = { Text(if (privacy.lockEnabled) "Disable app lock" else "Enable app lock") },
                             onClick = { menu = false; privacy.changeLock() })
                         DropdownMenuItem(text = { Text("Export recovery copy") }, onClick = { menu = false; exportRecovery() })
+                        DropdownMenuItem(text = { Text("Account") }, onClick = { menu = false; accountLogin() })
                         DropdownMenuItem(text = { Text("Pair this device again") }, onClick = { menu = false; pair() })
                     }
                 }

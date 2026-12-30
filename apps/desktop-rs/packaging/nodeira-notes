@@ -2,10 +2,15 @@
 set -eu
 umask 077
 config="${XDG_CONFIG_HOME:-$HOME/.config}/nodeira-notes/nodeira-device.json"
-if [ "${NODEIRA_OFFLINE:-}" = 1 ]; then
+if [ "${NODEIRA_OFFLINE:-}" = 1 ] || [ "${1:-}" = "--local" ]; then
     unset NODEIRA_DEVICE_FILE NODEIRA_SYNC_TOKEN NODEIRA_SYNC_URL
-elif [ -z "${NODEIRA_DEVICE_FILE:-}" ] && [ -z "${NODEIRA_SYNC_TOKEN:-}" ] && [ -f "$config" ]; then
-    export NODEIRA_DEVICE_FILE="$config"
+elif [ -z "${NODEIRA_DEVICE_FILE:-}${NODEIRA_SYNC_TOKEN:-}" ]; then
+    if [ -z "${NODEIRA_PROFILE:-}" ] && [ "${1:-}" != "--pair" ] && [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/nodeira-notes/account.json" ]; then
+        exec /usr/lib/nodeira-notes/nodeira-desktop "$@"
+    fi
+    if [ -f "$config" ]; then
+        export NODEIRA_DEVICE_FILE="$config"
+    fi
 fi
 if [ -z "${NODEIRA_PROFILE:-}" ]; then
     root="${XDG_DATA_HOME:-$HOME/.local/share}/nodeira-notes"

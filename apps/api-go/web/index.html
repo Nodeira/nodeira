@@ -17,27 +17,53 @@
 <button id="portable" hidden>Vault copy</button>
 <span id="status" role="status"></span>
 <a href="/backups" target="_blank" rel="noopener">Backups</a>
+<button id="account" hidden>Account</button>
 <button id="lock" hidden>Lock</button>
 </header>
 <div id="update" class="row" hidden><span role="status">Update ready. Wait for edits to save, then close all Nodeira tabs and reopen.</span><button type="button">Later</button></div>
 <main id="welcome">
-<form id="login">
+<section id="login">
 <svg width="52" height="52" aria-hidden="true"><use href="#brand"/></svg>
 <h1>Open your vaults</h1>
-<p>Choose a browser device file issued by this server. Your device token stays in this tab. A local copy of your notes and edits stays in this browser profile.</p>
+<form id="accountLogin" hidden>
+<p id="accountIntro">Sign in to sync your notes. This browser keeps a local copy for offline edits.</p>
+<label>Username<input id="username" autocomplete="username" required maxlength="128" autocapitalize="none"></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+<label class="row"><input type="checkbox" id="remember">Stay signed in on this device</label>
+<button class="primary">Sign in</button>
+<a id="sso" href="/v3/auth/oidc" hidden>Sign in with SSO</a>
+</form>
+<form id="deviceLogin">
 <label class="primary" for="device">Choose device file<input id="device" type="file" accept="application/json,.json"></label>
 <details><summary>Use a device token</summary>
 <label for="token">Device token</label>
 <input type="password" required minlength="32" id="token" autocomplete="off">
 <button class="primary">Connect</button></details>
+</form>
 <details><summary>Offline vault recovery</summary>
 <p>Restore a portable vault or reopen a local copy. This workspace stays in this browser profile and never syncs. Anyone with access to the profile can open it.</p>
 <button type="button" id="local">Open local workspace</button></details>
 <button type="button" id="standalone">Open local Markdown</button>
 <p id="availability">Preparing offline access…</p>
 <p id="problem" role="alert"></p>
-</form>
+</section>
 </main>
+<dialog id="sessions" aria-labelledby="sessionHeading">
+<h2 id="sessionHeading">Account devices</h2>
+<p id="signedInAs"></p>
+<button id="switchAccount" type="button">Switch account</button>
+<form id="authorizeDevice">
+<label>Code from Nodeira on your other device<input id="code" autocomplete="off" required maxlength="11" placeholder="ABCDE-FGHIJ"></label>
+<p>Only enter a code you see on your own PC or phone. Approval gives that app access to all your synced notes.</p>
+<button class="primary">Approve device</button>
+</form>
+<p id="accountMessage" role="status"></p>
+<button id="showQR">Show Android pairing QR</button>
+<img id="phoneQR" width="220" height="220" alt="Private pairing code valid for ten minutes" hidden>
+<h3>Sessions</h3>
+<div id="devices"></div>
+<form method="dialog"><button>Close</button></form>
+</dialog>
 <div id="workspace" hidden>
 <nav id="views" aria-label="Workspace views">
 <button aria-pressed="true" title="Files"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18"/></svg>Files</button>

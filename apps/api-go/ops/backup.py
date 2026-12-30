@@ -16,6 +16,20 @@ import uuid
 
 ARCHIVE = re.compile(r"nodeira-\d{8}T\d{6}Z-[a-f0-9]{12}")
 CHECK = """
+SELECT 1 WHERE EXISTS (SELECT FROM nodeira_pilot.feed)
+AND NOT EXISTS (SELECT FROM nodeira_pilot.accounts a WHERE NOT EXISTS (SELECT FROM nodeira_pilot.feed f WHERE f.account_id=a.id))
+AND NOT EXISTS (
+ SELECT FROM nodeira_pilot.feed f
+ WHERE f.cursor <> (SELECT coalesce(max(seq),0) FROM nodeira_pilot.versions v WHERE v.account_id=f.account_id)
+)
+AND NOT EXISTS (
+ SELECT FROM nodeira_pilot.versions v
+ WHERE NOT EXISTS (SELECT FROM nodeira_pilot.versions p WHERE p.account_id=v.account_id AND p.id=v.vault AND p.id=p.vault)
+ OR (jsonb_typeof(convert_from(v.payload,'UTF8')::jsonb #> '{entry,file}')='object'
+     AND NOT EXISTS (SELECT FROM nodeira_pilot.assets a WHERE a.account_id=v.account_id AND a.id=v.id))
+);
+"""
+LEGACY_CHECK = """
 SELECT server_id, cursor, (SELECT count(*) FROM nodeira_pilot.versions),
        (SELECT count(*) FROM nodeira_pilot.assets)
 FROM nodeira_pilot.feed
@@ -48,14 +62,14 @@ def promote(db, expected, cursor):
     sql = """
     WITH rotated AS (
         UPDATE nodeira_pilot.feed SET server_id=gen_random_uuid()
-        WHERE server_id=:'expected'::uuid AND cursor=:'cursor'::bigint
-        RETURNING server_id
+        WHERE EXISTS (SELECT FROM nodeira_pilot.feed WHERE coalesce(to_jsonb(feed)->>'account_id','00000000-0000-0000-0000-000000000001')='00000000-0000-0000-0000-000000000001' AND server_id=:'expected'::uuid AND cursor=:'cursor'::bigint)
+        RETURNING server_id, to_jsonb(feed)->>'account_id' AS account
     ), revoked AS (
         UPDATE nodeira_pilot.devices SET revoked_at=now()
         WHERE revoked_at IS NULL AND EXISTS (SELECT FROM rotated)
         RETURNING id
     )
-    SELECT server_id, (SELECT count(*) FROM revoked) FROM rotated;
+    SELECT server_id, (SELECT count(*) FROM revoked) FROM rotated WHERE account IS NULL OR account='00000000-0000-0000-0000-000000000001';
     """
     row = pg("psql", "-XAtq", "-U", user, "-d", db, "-v", "ON_ERROR_STOP=1",
              "-v", f"expected={expected}", "-v", f"cursor={cursor}",
@@ -77,11 +91,14 @@ def restore(directory, target=None, expected=None, cursor=None):
         try:
             pg("pg_restore", "-U", user, "-d", db, "--no-owner", "--no-privileges",
                "--single-transaction", "--role", owner, stdin=stream)
+            scoped = pg("psql", "-XAt", "-U", user, "-d", db, "-c",
+                        "SELECT to_regclass('nodeira_pilot.accounts') IS NOT NULL",
+                        stdout=subprocess.PIPE, text=True).stdout.strip() == "t"
             summary = pg("psql", "-XAt", "-U", user, "-d", db, "-v", "ON_ERROR_STOP=1",
-                         "-c", CHECK, stdout=subprocess.PIPE, text=True).stdout.strip()
+                         "-c", CHECK if scoped else LEGACY_CHECK, stdout=subprocess.PIPE, text=True).stdout.strip()
             if not summary or "\n" in summary:
                 raise ValueError("Invalid feed cursor, missing vault or missing attachment")
-            print("Verified server|cursor|versions|assets", summary, file=sys.stderr)
+            print("Verified all restored feeds and attachments", file=sys.stderr)
             if expected is not None:
                 promote(db, expected, cursor)
         except BaseException:

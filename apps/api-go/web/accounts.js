@@ -1,0 +1,129 @@
+// The web handle alone cannot authorize requests. Its second half is HttpOnly.
+export function accounts(login) {
+  const $ = id=>document.getElementById(id);
+  const key = "nodeira-browser-session";
+  let token,qr;
+  const connect = location.hash==="#connect";
+  const callback = new URLSearchParams(location.hash.slice(1)).get("signed");
+  const approving = connect || (callback && sessionStorage.getItem("nodeira-approve")==="yes");
+  if (connect || callback) history.replaceState(null,"",location.pathname+location.search);
+  if (callback) sessionStorage.removeItem("nodeira-approve");
+  const message = text=>{ $("accountMessage").textContent=text; };
+  async function post(action,body={}) {
+    const headers = {"Content-Type":"application/json"};
+    if (token) headers.Authorization = "Bearer "+token;
+    const res=await fetch("/v3/auth/"+action,{method:"POST",redirect:"error",cache:"no-store",
+      headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+    if (res.status===429) throw Error("Too many attempts. Try again in a minute.");
+    if (res.status===410) throw Error("Unknown or expired code. Start sign-in on your device again.");
+    if (!res.ok) throw Error(action==="login"?"Sign-in failed. Check your username and password.":"Session unavailable. Sign in again.");
+    return res;
+  }
+  async function sessions() {
+    const list=await (await post("sessions")).json();
+    $("signedInAs").textContent="Signed in as "+list.find(item=>item.current).username;
+    $("devices").replaceChildren();
+    for (const device of list) {
+      const row=document.createElement("div");
+      row.className="row";
+      const label=document.createElement("span");
+      label.textContent=device.name+(device.current?" · This browser":device.seen?" · "+new Date(device.seen).toLocaleString():" · Not used");
+      row.append(label);
+      if (!device.current) {
+        const button=document.createElement("button");
+        button.textContent="Revoke";
+        button.onclick=async()=>{
+          try { await post("revoke",{id:device.id}); await sessions(); }
+          catch (err) { message(err.message); }
+        };
+        row.append(button);
+      }
+      $("devices").append(row);
+    }
+  }
+  function manage() {
+    message("");
+    $("sessions").showModal();
+    sessions().catch(err=>message(err.message));
+  }
+  $("account").onclick=manage;
+  $("authorizeDevice").onsubmit=async event=>{
+    event.preventDefault();
+    try {
+      await post("approve",{code:$("code").value});
+      $("code").value="";
+      message("Approved. Return to the app to finish signing in.");
+      setTimeout(()=>sessions().catch(err=>message(err.message)),3500);
+    } catch(err) { message(err.message); }
+  };
+  function clearQR(){
+    if (qr) URL.revokeObjectURL(qr);
+    $("phoneQR").hidden=true;
+    $("phoneQR").removeAttribute("src");
+  }
+  $("showQR").onclick=async()=>{
+    try {
+      clearQR();
+      const response=await post("qr");
+      qr=URL.createObjectURL(await response.blob());
+      $("phoneQR").src=qr;
+      $("phoneQR").hidden=false;
+      message("Scan in Nodeira on Android within ten minutes. Keep this code private.");
+      await sessions();
+    } catch(err) { message(err.message); }
+  };
+  $("sessions").onclose=()=>{clearQR(); if ($("workspace").hidden) location.reload();};
+  $("switchAccount").onclick=()=>signOut(true);
+  $("lock").onclick=()=>signOut(false);
+  async function signOut(switching) {
+    if(token) {
+      localStorage.removeItem(key);
+      try { await post("logout"); } catch { /* No persistent handle after offline lock. */ }
+    }
+    if (switching && approving) history.replaceState(null,"","/#connect");
+    location.reload();
+  }
+  async function enter(handle,remember) {
+    if (!/^web_[A-Za-z0-9]+$/.test(handle)) return;
+    token=handle;
+    if (remember) localStorage.setItem(key,handle);
+    else localStorage.removeItem(key);
+    if (approving) {
+      try { await post("sessions"); }
+      catch (err) { token=null; $("problem").textContent=err.message; return; }
+      manage();
+      return;
+    }
+    $("lock").textContent="Sign out";
+    $("account").hidden=false;
+    await login(handle);
+    if ($("workspace").hidden) {
+      $("account").hidden=true;
+      $("lock").textContent="Lock";
+      if ($("problem").textContent==="Device token rejected") localStorage.removeItem(key);
+      token=null;
+    }
+  }
+  $("accountLogin").onsubmit=async event=>{
+    event.preventDefault();
+    const button=event.currentTarget.querySelector("button");
+    button.disabled=true;
+    try {
+      const response=await post("login",{username:$("username").value,password:$("password").value,remember:$("remember").checked});
+      $("password").value="";
+      await enter((await response.json()).token,$("remember").checked);
+    } catch (err) { $("problem").textContent=err.message; }
+    finally { button.disabled=false; }
+  };
+  $("sso").onclick=()=>sessionStorage.setItem("nodeira-approve",approving?"yes":"no");
+  if (approving) $("accountIntro").textContent="Sign in to authorize your Nodeira app, then enter the code shown on that device.";
+  fetch("/v3/auth/options",{cache:"no-store"}).then(async response=>{
+    if (!response.ok) return;
+    $("accountLogin").hidden=false;
+    $("sso").hidden=!(await response.json()).oidc;
+  }).catch(()=>{});
+  try {
+    const saved=localStorage.getItem(key);
+    if (callback || saved) enter(callback||saved,!callback).catch(err=>{ $("problem").textContent=err.message; });
+  } catch { /* Local storage can be disabled. */ }
+}

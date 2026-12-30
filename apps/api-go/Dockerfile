@@ -1,4 +1,6 @@
+FROM postgres:17-alpine AS roots
 FROM scratch
+COPY --from=roots /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --chown=65532:65532 ops/volume/ /state/
 COPY --chmod=0555 dist/nodeira-sync /nodeira-sync
 USER 65532:65532

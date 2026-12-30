@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -86,5 +87,56 @@ func testPhone(t *testing.T, db *pgxpool.Pool) {
 	if err = db.QueryRow(ctx, `SELECT a.content FROM nodeira_pilot.assets a JOIN nodeira_pilot.versions v USING(id)
     WHERE convert_from(v.payload,'UTF8')::jsonb #>> '{entry,file,name}'='AndroidOffline.md'`).Scan(&body); err != nil || string(body) != "# Android offline\r\n" {
 		t.Fatal("missing uploaded Markdown", err)
+	}
+}
+
+// Rehearse migration of the pre-account database and restoration of a draft
+// with a different account active in between. Use only a disposable emulator.
+func TestPhoneSwitch(t *testing.T) {
+	if os.Getenv("NODEIRA_TEST_SWITCH") == "" {
+		t.Skip("requires an old APK and empty Android emulator")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
+	defer cancel()
+	db := isolatedPool(t)
+	if err := upgrade(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	auth := &authService{}
+	ts := httptest.NewTLSServer(server{db: db, remote: true, auth: auth})
+	defer ts.Close()
+	dir := t.TempDir()
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	for _, name := range []string{"Alpha", "Beta", "Return"} {
+		user := name
+		if name == "Return" {
+			user = "Alpha"
+		} else {
+			if err := provisionAccount(ctx, db, user, []string{"create"}, passwordHash(passwordFixture)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(ctx, `UPDATE nodeira_pilot.versions SET payload=convert_to(replace(convert_from(payload,'UTF8'),'Personal',$1::text),'UTF8')
+            WHERE account_id=(SELECT id FROM nodeira_pilot.accounts WHERE username=$1)`, user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		grant := "invite_" + rand.Text() + rand.Text()
+		if _, err := db.Exec(ctx, `INSERT INTO nodeira_pilot.devices(account_id,label,kind,digest,expires_at,valid_until)
+        SELECT id,$2,'native',$3,now()+interval '10 minutes',now()+interval '90 days' FROM nodeira_pilot.accounts WHERE username=$1`, user, name, digest(grant)); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(credentials{ts.URL, string(ca), grant})
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "python3", "-B", "-u", "../mobile/notes/test-switch.py", dir, strings.TrimPrefix(ts.URL, "https://127.0.0.1:"))
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	var accounts string
+	if err := db.QueryRow(ctx, `SELECT coalesce(string_agg(distinct username,','),'') FROM nodeira_pilot.versions v JOIN nodeira_pilot.accounts a ON a.id=v.account_id WHERE convert_from(payload,'UTF8') LIKE '%AlphaDraft%'`).Scan(&accounts); err != nil || accounts != "Alpha" {
+		t.Fatal("draft ownership", accounts, err)
 	}
 }

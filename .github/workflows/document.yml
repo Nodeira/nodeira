@@ -99,8 +99,9 @@ jobs:
         working-directory: apps/api-go
         env:
           NODEIRA_TEST_BROWSER_TLS: "1"
+          NODEIRA_TEST_ACCOUNT_BROWSER: "1"
           NODEIRA_TEST_DATABASE_URL: postgres://postgres:isolated-ci-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
-        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" go test -race -count=1 -v -run '^TestBrowserPrivateHTTPS$' .
+        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" go test -race -count=1 -v -run '^Test(BrowserPrivateHTTPS|AccountBrowser)$' .
       - name: Start and restore the Linux production containers
         working-directory: apps/api-go
         run: |

@@ -55,6 +55,10 @@ func provision(root, addr string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	return createIdentity(root, dir, ip)
+}
+
+func createIdentity(root, dir string, ip netip.AddrPort) error {
 	tmp, err := os.MkdirTemp(root, ".new-")
 	if err != nil {
 		return err

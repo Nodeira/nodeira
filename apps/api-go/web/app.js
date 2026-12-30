@@ -1,3 +1,4 @@
+import {accounts} from "./accounts.js";
 import {pageBytes,pageLimit} from "./block-model.js";
 import {localMarkdown} from "./direct.js";
 import {widgets,summary} from "./block-tools.js";
@@ -332,7 +333,7 @@ async function login(token,localOnly=false,direct=false) {
   } finally { busy = false; }
 }
 
-$("login").onsubmit = event => {
+$("deviceLogin").onsubmit = event => {
   event.preventDefault();
   const token = $("token").value.trim();
   $("token").value = "";
@@ -354,7 +355,7 @@ $("device").onchange = async event => {
 $("markdown").onclick = standalone;
 $("standalone").onclick = ()=>login(null,true,true);
 $("local").onclick = () => login(null,true);
-$("lock").onclick = () => location.reload();
+accounts(login);
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 $("toggle").onclick = () => collapse(!$("workspace").classList.contains("collapsed"));
 $("addVault").onclick = addVault;
@@ -603,7 +604,7 @@ async function prepareOffline() {
     registration.addEventListener("updatefound",watch);
     watch();
     await navigator.serviceWorker.ready;
-    $("availability").textContent = "Offline ready · Use the same device file to reopen saved notes.";
+    $("availability").textContent = "Offline ready · Stay signed in or reuse your device file to reopen saved notes.";
   } catch {
     $("availability").textContent = "Offline startup unavailable in this browser.";
   }

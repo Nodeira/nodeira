@@ -1,4 +1,5 @@
 //! One local Markdown working buffer. Neither paths nor recovery data enter vault records.
+use crate::portable::flush as sync_dir;
 use crate::{BG, INK, MUTED, TEAL, files};
 use eframe::egui::{self, Key, Modifiers, Ui};
 use nodeira_document::{MAX_BYTES, Uuid};
@@ -48,6 +49,9 @@ fn location(root: &Path, path: &Path) -> Result<PathBuf> {
         parent
     };
     let parent = parent.canonicalize()?;
+    // Windows canonicalization adds a verbatim prefix to ordinary drive paths.
+    #[cfg(windows)]
+    let root = root.canonicalize()?;
     if parent.starts_with(root) {
         return Err("Choose a file outside the Nodeira profile".into());
     }
@@ -88,12 +92,6 @@ fn normalize(raw: &str) -> String {
 fn unsupported(raw: &str) -> bool {
     let rest = raw.replace("\r\n", "");
     raw.contains('\0') || rest.contains('\r') || (raw.contains("\r\n") && rest.contains('\n'))
-}
-
-fn sync_dir(dir: &Path) -> Result<()> {
-    #[cfg(unix)]
-    File::open(dir)?.sync_all()?;
-    Ok(())
 }
 
 // Never drop a different revision if another writer wins the final rename race.

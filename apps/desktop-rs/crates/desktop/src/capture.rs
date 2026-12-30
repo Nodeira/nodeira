@@ -100,7 +100,12 @@ impl Vault {
 #[cfg(unix)]
 pub(super) fn forward() -> bool {
     use std::os::unix::net::UnixDatagram;
-    store::profile().ok().is_some_and(|dir| {
+    let profile = match sync::account::Account::load() {
+        Ok(Some(account)) => account.profile(),
+        Ok(None) => store::profile(),
+        Err(_) => return false,
+    };
+    profile.ok().is_some_and(|dir| {
         UnixDatagram::unbound()
             .and_then(|socket| socket.send_to(b"capture", dir.join("capture.sock")))
             .is_ok()

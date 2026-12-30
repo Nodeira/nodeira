@@ -72,6 +72,11 @@ class CaptureActivity : PrivateActivity() {
         val book = (application as NotesApp).book
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Mint, surface = Night, onSurface = Ink)) {
+                val current by (application as NotesApp).active.collectAsStateWithLifecycle()
+                if (current !== book) {
+                    LaunchedEffect(Unit) { finish() }
+                    return@MaterialTheme
+                }
                 Surface(Modifier.fillMaxSize()) { PrivateContent { CaptureForm(book, draft, ::finish) } }
             }
         }

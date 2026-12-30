@@ -43,6 +43,10 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.web(w, r) {
 		return
 	}
+	if s.auth != nil && s.auth.public(s.db, w, r) {
+		return
+	}
+	s.user.Account = ownerID
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || len(token) < 32 || len(token) > 256 {
 		w.WriteHeader(401)
@@ -57,13 +61,26 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			enroll(s.db, w, r, token)
 			return
 		}
-		allowed, err := authorize(r.Context(), s.db, token)
+		if strings.HasPrefix(token, "web_") {
+			cookie, e := r.Cookie("__Host-nodeira")
+			if e != nil {
+				w.WriteHeader(401)
+				return
+			}
+			token = token + "." + cookie.Value
+		}
+		user, err := authorize(r.Context(), s.db, token)
 		if err != nil {
 			databaseFailure(w, r, err)
 			return
 		}
-		if !allowed {
+		if user.Account == "" {
 			w.WriteHeader(401)
+			return
+		}
+		s.user = user
+		if s.auth != nil && strings.HasPrefix(r.URL.Path, "/v3/auth/") {
+			s.privateAuth(w, r)
 			return
 		}
 	} else if s.token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) != 1 {
@@ -146,7 +163,7 @@ func (s server) asset(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 		var ok bool
-		if err := s.db.QueryRow(r.Context(), "SELECT server_id=$1 AND cursor>=$2 FROM nodeira_pilot.feed", q.Get("server"), after).Scan(&ok); err != nil {
+		if err := s.db.QueryRow(r.Context(), "SELECT server_id=$1 AND cursor>=$2 FROM nodeira_pilot.feed WHERE account_id=$3", q.Get("server"), after, s.user.Account).Scan(&ok); err != nil {
 			databaseFailure(w, r, err)
 			return
 		}
@@ -174,7 +191,7 @@ func (s server) asset(w http.ResponseWriter, r *http.Request, id string) {
 	var err error
 	switch r.Method {
 	case "GET":
-		err = s.db.QueryRow(r.Context(), "SELECT content FROM nodeira_pilot.assets WHERE id=$1", id).Scan(&data)
+		err = s.db.QueryRow(r.Context(), "SELECT content FROM nodeira_pilot.assets WHERE id=$1 AND account_id=$2", id, s.user.Account).Scan(&data)
 		if errors.Is(err, pgx.ErrNoRows) {
 			w.WriteHeader(404)
 			return
@@ -200,14 +217,14 @@ func (s server) asset(w http.ResponseWriter, r *http.Request, id string) {
 			w.WriteHeader(413)
 			return
 		}
-		tag, insertErr := s.db.Exec(r.Context(), `INSERT INTO nodeira_pilot.assets VALUES($1,$2)
- ON CONFLICT(id) DO NOTHING`, id, data)
+		tag, insertErr := s.db.Exec(r.Context(), `INSERT INTO nodeira_pilot.assets(id,content,account_id) VALUES($1,$2,$3)
+ ON CONFLICT(account_id,id) DO NOTHING`, id, data, s.user.Account)
 		err = insertErr
 		// A separate statement sees a concurrent insert after the unique
 		// constraint waits for it. Never rewrite an immutable asset on retry.
 		if err == nil && tag.RowsAffected() == 0 {
 			var identical bool
-			err = s.db.QueryRow(r.Context(), "SELECT content=$2 FROM nodeira_pilot.assets WHERE id=$1", id, data).Scan(&identical)
+			err = s.db.QueryRow(r.Context(), "SELECT content=$2 FROM nodeira_pilot.assets WHERE id=$1 AND account_id=$3", id, data, s.user.Account).Scan(&identical)
 			if err == nil && !identical {
 				w.WriteHeader(409)
 				return
@@ -228,10 +245,10 @@ func (s server) asset(w http.ResponseWriter, r *http.Request, id string) {
 // metadata write may have lost its revision race even if a page was accepted.
 type folderRefs map[string]map[string]bool
 
-func (refs folderRefs) validate(ctx context.Context, tx pgx.Tx) error {
+func (refs folderRefs) validate(ctx context.Context, tx pgx.Tx, account string) error {
 	for vault, required := range refs {
 		var payload []byte
-		if err := tx.QueryRow(ctx, "SELECT payload FROM nodeira_pilot.versions WHERE id=$1 ORDER BY seq DESC LIMIT 1", vault).Scan(&payload); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT payload FROM nodeira_pilot.versions WHERE account_id=$2 AND id=$1 ORDER BY seq DESC LIMIT 1", vault, account).Scan(&payload); err != nil {
 			return err
 		}
 		var metadata struct{ Folders []struct{ ID string } }
@@ -248,7 +265,7 @@ func (refs folderRefs) validate(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func appendChange(ctx context.Context, tx pgx.Tx, head *int64, refs folderRefs, c change) error {
+func appendChange(ctx context.Context, tx pgx.Tx, account string, head *int64, refs folderRefs, c change) error {
 	var obj struct {
 		Vault   string
 		Name    string
@@ -275,8 +292,8 @@ func appendChange(ctx context.Context, tx pgx.Tx, head *int64, refs folderRefs, 
 			return invalid
 		}
 		var ok bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM nodeira_pilot.versions WHERE id=$1 AND vault=$1)
- AND ($2 OR EXISTS(SELECT FROM nodeira_pilot.assets WHERE id=$3))`, obj.Vault, obj.Entry.File == nil, c.ID).Scan(&ok)
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM nodeira_pilot.versions WHERE account_id=$4 AND id=$1 AND vault=$1)
+ AND ($2 OR EXISTS(SELECT FROM nodeira_pilot.assets WHERE account_id=$4 AND id=$3))`, obj.Vault, obj.Entry.File == nil, c.ID, account).Scan(&ok)
 		if err != nil {
 			return err
 		}
@@ -287,7 +304,7 @@ func appendChange(ctx context.Context, tx pgx.Tx, head *int64, refs folderRefs, 
 	var current int64
 	var vault string
 	var old []byte
-	err := tx.QueryRow(ctx, "SELECT seq,vault::text,payload FROM nodeira_pilot.versions WHERE id=$1 ORDER BY seq DESC LIMIT 1", c.ID).Scan(&current, &vault, &old)
+	err := tx.QueryRow(ctx, "SELECT seq,vault::text,payload FROM nodeira_pilot.versions WHERE account_id=$2 AND id=$1 ORDER BY seq DESC LIMIT 1", c.ID, account).Scan(&current, &vault, &old)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -309,11 +326,15 @@ func appendChange(ctx context.Context, tx pgx.Tx, head *int64, refs folderRefs, 
 		refs[obj.Vault][obj.Entry.Folder] = true
 	}
 	*head++
-	_, err = tx.Exec(ctx, "INSERT INTO nodeira_pilot.versions(seq,id,vault,payload) VALUES($1,$2,$3,$4)", *head, c.ID, obj.Vault, []byte(c.Data))
+	_, err = tx.Exec(ctx, "INSERT INTO nodeira_pilot.versions(seq,id,vault,payload,account_id) VALUES($1,$2,$3,$4,$5)", *head, c.ID, obj.Vault, []byte(c.Data), account)
 	return err
 }
 
 func (s server) exchange(ctx context.Context, req request) (response, error) {
+	account := s.user.Account
+	if account == "" && !s.remote {
+		account = ownerID
+	}
 	out := response{Changes: []change{}}
 	// Validate before taking the feed lock so a bad batch cannot block writers.
 	ids := map[string]bool{}
@@ -329,11 +350,11 @@ func (s server) exchange(ctx context.Context, req request) (response, error) {
 	}
 	defer tx.Rollback(ctx)
 	var head int64
-	query := "SELECT server_id::text,cursor FROM nodeira_pilot.feed"
+	query := "SELECT server_id::text,cursor FROM nodeira_pilot.feed WHERE account_id=$1"
 	if len(req.Changes) > 0 {
 		query += " FOR UPDATE"
 	}
-	if err = tx.QueryRow(ctx, query).Scan(&out.Server, &head); err != nil {
+	if err = tx.QueryRow(ctx, query, account).Scan(&out.Server, &head); err != nil {
 		return out, err
 	}
 	if req.After > head || req.Server != out.Server && (req.Server != "" || req.After != 0) {
@@ -342,23 +363,23 @@ func (s server) exchange(ctx context.Context, req request) (response, error) {
 	before := head
 	refs := folderRefs{}
 	for _, c := range req.Changes {
-		if err = appendChange(ctx, tx, &head, refs, c); err != nil {
+		if err = appendChange(ctx, tx, account, &head, refs, c); err != nil {
 			return out, err
 		}
 	}
-	if err = refs.validate(ctx, tx); err != nil {
+	if err = refs.validate(ctx, tx, account); err != nil {
 		return out, err
 	}
 	if head > before {
-		if _, err = tx.Exec(ctx, "UPDATE nodeira_pilot.feed SET cursor=$1", head); err != nil {
+		if _, err = tx.Exec(ctx, "UPDATE nodeira_pilot.feed SET cursor=$1 WHERE account_id=$2", head, account); err != nil {
 			return out, err
 		}
 	}
 	if req.After < head {
 		rows, err := tx.Query(ctx, `SELECT seq,id::text,payload FROM (
  SELECT DISTINCT ON (id) seq,id,payload FROM nodeira_pilot.versions
- WHERE seq>$1 AND seq<=$2 ORDER BY id,seq DESC
- ) latest ORDER BY seq LIMIT 129`, req.After, head)
+ WHERE account_id=$3 AND seq>$1 AND seq<=$2 ORDER BY id,seq DESC
+ ) latest ORDER BY seq LIMIT 129`, req.After, head, account)
 		if err != nil {
 			return out, err
 		}
@@ -388,6 +409,7 @@ func (s server) exchange(ctx context.Context, req request) (response, error) {
 
 // Import the latest v2 snapshot exactly once. Keep every old revision intact.
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
+	account := ownerID
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
@@ -429,7 +451,7 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 		if err != nil {
 			return err
 		}
-		if err = appendChange(ctx, tx, &head, refs, change{v.ID, 0, meta}); err != nil {
+		if err = appendChange(ctx, tx, account, &head, refs, change{v.ID, 0, meta}); err != nil {
 			return err
 		}
 		for _, raw := range v.Entries {
@@ -441,15 +463,15 @@ func migrate(ctx context.Context, db *pgxpool.Pool) error {
 			if err != nil {
 				return err
 			}
-			if err = appendChange(ctx, tx, &head, refs, change{e.Editor.ID, 0, data}); err != nil {
+			if err = appendChange(ctx, tx, account, &head, refs, change{e.Editor.ID, 0, data}); err != nil {
 				return err
 			}
 		}
 	}
-	if err = refs.validate(ctx, tx); err != nil {
+	if err = refs.validate(ctx, tx, account); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE nodeira_pilot.feed SET cursor=$1", head); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE nodeira_pilot.feed SET cursor=$1 WHERE account_id=$2", head, account); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

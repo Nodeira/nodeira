@@ -15,7 +15,18 @@ import kotlinx.serialization.*
 import kotlinx.serialization.json.*
 
 class NotesApp : Application() {
-    val book by lazy { Notebook(this) }
+    internal val prefs by lazy {
+        val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        EncryptedSharedPreferences.create(this, "device", key,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+    }
+    val active by lazy { MutableStateFlow(Notebook(this)) }
+    val book get() = active.value
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    fun revoke(client: Transport) {
+        background.launch { runCatching { client.logout() } }
+    }
 }
 
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -25,13 +36,27 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
 }
 
-class Notebook(private val app: Application) {
+// Scope both SQLite and attachments to the server origin and immutable feed.
+// An empty prefix preserves the pre-account database on existing installations.
+internal fun profileKey(url: String, feed: String): String {
+    require(feed.isNotBlank())
+    val bytes = (url.trimEnd('/') + "\n" + feed).toByteArray()
+    return java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) } + "-"
+}
+
+class Notebook(private val app: NotesApp) {
+    private val prefs get() = app.prefs
+    @Volatile var profile = ""
+        private set
+    @Volatile private var retired = false
     val bundled = app.assets.open("journal.json").bufferedReader().use { requireNotNull(PagePlugin.parse(it.readText())) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val store = ReplicaStore(app)
+    private val store by lazy { ReplicaStore(app, profile) }
     private val disk = Mutex()
     private val network = Mutex()
-    private val assets = Assets(java.io.File(app.filesDir, "attachments"))
+    private val attachmentDir by lazy { java.io.File(app.filesDir, "attachments").resolve(profile) }
+    private val assets by lazy { Assets(attachmentDir) }
     private var lastUpload: String? = null
     val importError = MutableStateFlow("")
     val importing = MutableStateFlow(false)
@@ -108,12 +133,6 @@ class Notebook(private val app: Application) {
         }
     }
 
-    private val prefs by lazy {
-        val key = MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(app, "device", key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
-    }
     val state = MutableStateFlow(Replica())
     val ready = MutableStateFlow(false)
     val busy = MutableStateFlow(false)
@@ -125,18 +144,24 @@ class Notebook(private val app: Application) {
     @Volatile private var transport: Transport? = null
     private var scheduled: Job? = null
     private var savingDraft: Job? = null
+    @Volatile private var accountSession = false
+    @Volatile private var accountUrl = ""
     private val loaded = scope.async {
         try {
+            profile = prefs.getString("profile", "").orEmpty()
             // Single application instance, before any import or download can start.
-            java.io.File(app.filesDir, "attachments").listFiles()?.forEach {
+            attachmentDir.listFiles()?.forEach {
                 if (it.name.startsWith("incoming-") && it.name.endsWith(".part")) it.delete()
             }
             state.value = store.load()
+            accountSession = prefs.getBoolean("accountSession", false)
+            prefs.getString("config", null)?.let { val device = Json.decodeFromString<Device>(it); transport = Transport(device); accountUrl = device.url }
             ready.value = true
-            prefs.getString("config", null)?.let { transport = Transport(Json.decodeFromString(it)) }
         } catch (_: Exception) {
-            if (!ready.value) diskError.value = "Cannot open local notes. Your files have been kept."
-            else error.value = "Import the device file again to reconnect."
+            if (state.value.server.isNotEmpty()) {
+                error.value = "Sign in again or import the device file to reconnect."
+                ready.value = true
+            } else diskError.value = "Cannot open local notes. Your files have been kept."
         }
     }
 
@@ -161,13 +186,56 @@ class Notebook(private val app: Application) {
         }
     }
 
+    fun accountOrigin() = accountUrl
+
     fun scan(code: String) = connect { code }
 
-    private fun connect(read: () -> String) {
+    fun connected() = state.value.server.isNotEmpty()
+    fun switchAccount(device: Device) = connect(true) { Json.encodeToString(device) }
+
+    fun signOut() {
+        scope.launch {
+            loaded.await()
+            network.withLock {
+                if (!ready.value || retired) return@withLock
+                try { activate("signed-out-", null, false) }
+                catch (_: Exception) { error.value = "Could not sign out. Check local storage and retry." }
+            }
+        }
+    }
+
+    // Hold the network lock throughout. Commit the outgoing drafts before
+    // atomically replacing the encrypted credential and profile selector.
+    private suspend fun activate(target: String, device: Device?, account: Boolean) {
+        disk.withLock {
+            synchronized(this@Notebook) {
+                check(!retired && !importing.value && app.book === this@Notebook)
+                store.save(state.value)
+                val editor = prefs.edit().putString("profile", target).putBoolean("accountSession", account)
+                if (profile.isEmpty() && connected() && accountUrl.isNotEmpty())
+                    editor.putString("legacy", profileKey(accountUrl, state.value.server))
+                if (device == null) editor.remove("config")
+                else editor.putString("config", Json.encodeToString(device))
+                check(editor.commit())
+                retired = true
+                val previous = transport
+                transport = null
+                store.close()
+                val next = Notebook(app)
+                app.active.value = next
+                if (device != null) { next.schedule(); next.retry() }
+                if (previous != null && accountSession) app.revoke(previous)
+                scope.cancel()
+            }
+        }
+    }
+
+    private fun connect(switch: Boolean = false, read: () -> String) {
         scope.launch {
             loaded.await()
             if (!ready.value) return@launch
             network.withLock {
+                if (retired) return@withLock
                 busy.value = true
                 error.value = null
                 try {
@@ -178,10 +246,32 @@ class Notebook(private val app: Application) {
                     val client = Transport(device)
                     // Probe before exposing a pending write to a replacement endpoint.
                     val s = state.value
+                    if (switch || profile == "signed-out-") {
+                        val discovery = client.exchange(Batch("", 0, emptyList()))
+                        val key = profileKey(device.url, discovery.server)
+                        val legacy = if (profile.isEmpty() && connected() && accountUrl.isNotEmpty())
+                            profileKey(accountUrl, s.server) else prefs.getString("legacy", null)
+                        val target = if (legacy == key) "" else key
+                        if (target != profile) {
+                            ReplicaStore(app, target).use { candidate ->
+                                val stored = candidate.load()
+                                check(stored.server.isEmpty() || stored.server == discovery.server)
+                                val probe = Batch(discovery.server, stored.cursor, emptyList())
+                                val result = client.exchange(probe)
+                                if (stored.pending == null) candidate.save(stored.merge(probe, result))
+                            }
+                            activate(target, device, switch || config.token.startsWith("invite_"))
+                            return@withLock
+                        }
+                    }
                     val probe = Batch(s.server, s.cursor, emptyList())
                     val result = client.exchange(probe)
-                    check(prefs.edit().putString("config", Json.encodeToString(device)).commit())
+                    val account = switch || config.token.startsWith("invite_")
+                    check(prefs.edit().putString("config", Json.encodeToString(device)).putBoolean("accountSession", account).commit())
+                    if (accountSession && switch) transport?.let(app::revoke)
+                    accountSession = account
                     transport = client
+                    accountUrl = device.url
                     releaseCode.value = result.releaseCode
                     if (s.pending == null) {
                         synchronized(this@Notebook) { state.value = state.value.merge(probe, result) }
@@ -226,6 +316,7 @@ class Notebook(private val app: Application) {
         try {
             disk.withLock {
                 synchronized(this@Notebook) {
+                    check(!retired)
                     val current = state.value
                     if (id !in current.rows) {
                         val next = current.capture(vault, id, text)
@@ -328,6 +419,7 @@ class Notebook(private val app: Application) {
     }
 
     private suspend fun flush(): Boolean = disk.withLock {
+        if (retired) return@withLock false
         val snapshot = state.value
         try {
             store.save(snapshot)

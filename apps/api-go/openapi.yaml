@@ -1,11 +1,161 @@
 openapi: 3.1.0
 info:
   title: Nodeira private sync
-  version: 0.9.2
-  description: One owner per server. Every paired device can access all vaults. The remote listener uses private HTTPS. Health probes are loopback only.
+  version: 0.10.0
+  description: Go scopes each feed to the authenticated account. Account routes require the HTTPS Caddy listener. Web requests send a bearer handle and matching HttpOnly cookie. Native sessions use a bearer token.
 security:
   - device: []
 paths:
+  /v3/auth/options:
+    get:
+      summary: Discover sign-in methods
+      security: []
+      responses:
+        '200': {description: "Boolean oidc flag"}
+  /v3/auth/oidc:
+    get:
+      summary: Begin OpenID Connect sign-in
+      security: []
+      responses:
+        '302': {description: "Redirect to provider"}
+        '404': {description: "SSO disabled"}
+  /v3/auth/callback:
+    get:
+      summary: Finish OpenID Connect sign-in
+      security: []
+      parameters:
+        - {in: query, name: state, required: true, schema: {type: string}}
+        - {in: query, name: code, required: true, schema: {type: string}}
+      responses:
+        '303': {description: "Redirect to browser with session handle"}
+        '401': {description: "Unlinked or invalid identity"}
+  /v3/auth/login:
+    post:
+      summary: Sign in with a local password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                remember: {type: boolean}
+      responses:
+        '200': {description: "JSON token handle and secure proof cookie"}
+        '401': {description: "Invalid credentials"}
+        '429': {description: "Rate limit exceeded"}
+  /v3/auth/start:
+    post:
+      summary: Request native approval for five minutes
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device]
+              properties:
+                device: {type: string, enum: [Desktop, Android]}
+      responses:
+        '200': {description: "JSON code and private polling secret"}
+        '429': {description: "Too many pending requests"}
+  /v3/auth/poll:
+    post:
+      summary: Redeem an approved native request once
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, secret]
+              properties:
+                code: {type: string}
+                secret: {type: string}
+      responses:
+        '200': {description: "JSON token and server feed UUID"}
+        '202': {description: "Waiting for approval"}
+        '410': {description: "Invalid or expired request"}
+  /v3/auth/approve:
+    post:
+      summary: Authorize a pending app sign-in
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string}
+      responses:
+        '204': {description: "Approved"}
+        '410': {description: "Unknown or expired request"}
+  /v3/auth/sessions:
+    post:
+      summary: List active sessions and invitations
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200': {description: "Array with id, name, current, seen and until"}
+  /v3/auth/revoke:
+    post:
+      summary: Revoke a session belonging to this account
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, format: uuid}
+      responses:
+        '204': {description: "Request processed"}
+  /v3/auth/qr:
+    post:
+      summary: Generate a ten-minute Android invitation
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200': {description: "Single-use invitation image in PNG format"}
+  /v3/auth/logout:
+    post:
+      summary: Revoke this session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '204': {description: "Signed out"}
   /v3/backup:
     get:
       summary: Download the latest verified PostgreSQL export
@@ -163,6 +313,7 @@ paths:
         '503': {$ref: '#/components/responses/Unavailable'}
 components:
   securitySchemes:
+    browserProof: {type: apiKey, in: cookie, name: __Host-nodeira}
     backup: {type: http, scheme: bearer}
     device: {type: http, scheme: bearer}
     invitation: {type: http, scheme: bearer, description: One-use invitation with a ten-minute lifetime}

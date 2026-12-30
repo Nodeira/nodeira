@@ -42,4 +42,22 @@ if backup verify "$second"; then exit 1; fi
 pg psql -Xq "$NODEIRA_DB_NAME" -c 'DELETE FROM nodeira_pilot.assets'
 if backup backup "$root" --keep 1; then exit 1; fi
 test -d "$second"
-echo "Recovery checks passed"
+pg psql -Xq -v ON_ERROR_STOP=1 "$NODEIRA_DB_NAME" < ../devices.sql
+pg psql -Xq -v ON_ERROR_STOP=1 "$NODEIRA_DB_NAME" < ../accounts.sql
+pg psql -Xq -v ON_ERROR_STOP=1 "$NODEIRA_DB_NAME" <<'SQL'
+SET search_path TO nodeira_pilot;
+INSERT INTO accounts(username) VALUES('second');
+INSERT INTO feed(account_id) SELECT id FROM accounts WHERE username='second';
+INSERT INTO assets(id,content,account_id) SELECT '22222222-2222-2222-2222-222222222222',decode('aa','hex'),id FROM accounts WHERE username='second';
+SQL
+if backup backup "$root" --keep 1; then exit 1; fi
+pg psql -Xq -v ON_ERROR_STOP=1 "$NODEIRA_DB_NAME" -c "INSERT INTO nodeira_pilot.assets(id,content) VALUES ('22222222-2222-2222-2222-222222222222',decode('00ff00','hex'))"
+multi=$(backup backup "$root" --keep 1)
+feeds() { pg psql -XAt "$1" -c 'SELECT server_id FROM nodeira_pilot.feed ORDER BY account_id'; }
+old=$(feeds "$NODEIRA_DB_NAME")
+backup restore "$multi" --new-database "$target" --promote-from "$(head -1 <<<"$old")" --at-cursor 3
+new=$(feeds "$target")
+pg dropdb "$target"
+test "$(wc -l <<<"$new")" = 2
+test -z "$(grep -Fx -f <(echo "$old") <<<"$new" || true)"
+echo "Legacy and multi-account recovery checks passed"

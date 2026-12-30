@@ -70,31 +70,32 @@ func enroll(db *pgxpool.Pool, w http.ResponseWriter, r *http.Request, invitation
 	json.NewEncoder(w).Encode(map[string]string{"token": token})
 }
 
-func authorize(ctx context.Context, db *pgxpool.Pool, token string) (bool, error) {
+type session struct{ Account, ID, Kind string }
+
+func authorize(ctx context.Context, db *pgxpool.Pool, token string) (session, error) {
+	var u session
 	var update bool
-	err := db.QueryRow(ctx, `SELECT last_seen_at IS NULL OR last_seen_at<now()-interval '1 minute'
-        FROM nodeira_pilot.devices WHERE digest=$1 AND revoked_at IS NULL AND expires_at IS NULL`, digest(token)).Scan(&update)
+	err := db.QueryRow(ctx, `SELECT account_id::text,id::text,kind,last_seen_at IS NULL OR last_seen_at<now()-interval '1 minute'
+ FROM nodeira_pilot.devices WHERE digest=$1 AND revoked_at IS NULL AND expires_at IS NULL AND (valid_until IS NULL OR valid_until>now())`, digest(token)).Scan(&u.Account, &u.ID, &u.Kind, &update)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return session{}, nil
 	}
-	if err != nil {
-		return false, err
+	if err == nil && update {
+		tag, e := db.Exec(ctx, `UPDATE nodeira_pilot.devices SET last_seen_at=now() WHERE id=$1 AND revoked_at IS NULL`, u.ID)
+		if e != nil || tag.RowsAffected() != 1 {
+			return session{}, e
+		}
 	}
-	if update {
-		tag, err := db.Exec(ctx, `UPDATE nodeira_pilot.devices SET last_seen_at=now()
-            WHERE digest=$1 AND revoked_at IS NULL AND expires_at IS NULL`, digest(token))
-		return tag.RowsAffected() == 1, err
-	}
-	return true, nil
+	return u, err
 }
 
 // Administration runs inside the sync container. No HTTP route mints invites.
 func manage(ctx context.Context, db *pgxpool.Pool, args []string) error {
 	if len(args) == 1 && args[0] == "list" {
 		rows, err := db.Query(ctx, `SELECT id::text,label,created_at,last_seen_at,
-          CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=now() THEN 'expired'
+          CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=now() OR valid_until<=now() THEN 'expired'
           WHEN expires_at IS NOT NULL THEN 'invited' ELSE 'active' END
-          FROM nodeira_pilot.devices ORDER BY created_at`)
+          FROM nodeira_pilot.devices WHERE account_id=$1 ORDER BY created_at`, ownerID)
 		if err != nil {
 			return err
 		}

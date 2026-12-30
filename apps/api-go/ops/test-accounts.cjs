@@ -1,0 +1,68 @@
+// Chromium treats the isolated loopback origin as a secure context for offline use.
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const url=process.argv[2];
+async function exercise(browser) {
+  assert.match(url,/^http:\/\/127\.0\.0\.1:\d+$/);
+  const context=await browser.newContext();
+  const page=await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on("pageerror",error=>console.error(error.message));
+  await page.goto(url);
+  await page.fill("#username","test");
+  await page.fill("#password","example-only-long-password");
+  await page.check("#remember");
+  await page.click("#accountLogin button");
+  await page.waitForSelector("#workspace");
+  assert.equal(await page.locator("#vault option:checked").textContent(),"Personal");
+  await page.click("#new");
+  await page.fill("#title","A synced note");
+  await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  await page.waitForFunction(()=>document.querySelector("#availability").textContent.includes("Offline ready"));
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForSelector("#workspace");
+  await page.click("#new");
+  await page.fill("#title","Written offline");
+  await page.waitForFunction(()=>!document.querySelector("#status").textContent.includes("Saving"));
+  await context.setOffline(false);
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  const start=await context.request.post(url+"/v3/auth/start",{data:{device:"Desktop"}});
+  const pending=await start.json();
+  const approval=await context.newPage();
+  await approval.goto(url+"/#connect");
+  await approval.fill("#code",pending.code);
+  await approval.click("#authorizeDevice button");
+  await approval.waitForSelector("#accountMessage:text('Approved')");
+  const auth=await context.request.post(url+"/v3/auth/poll",{data:pending});
+  assert.equal(auth.status(),200);
+  const {token}=await auth.json();
+  const sync=()=>context.request.post(url+"/v3/sync",{headers:{Authorization:"Bearer "+token},data:{server:"",after:0,changes:[]}});
+  const response=await sync();
+  assert.equal(response.status(),200);
+  assert.match(await response.text(),/Written offline/);
+  await approval.close();
+  await page.click("#account");
+  await page.locator("#devices .row").filter({hasText:"Desktop"}).getByText("Revoke").click();
+  await page.waitForFunction(()=>!document.querySelector("#devices").textContent.includes("Desktop"));
+  assert.equal((await sync()).status(),401);
+  assert.equal(await page.textContent("#signedInAs"),"Signed in as test");
+  await page.click("#switchAccount");
+  await page.waitForSelector("#username");
+  await page.fill("#username","second");
+  await page.fill("#password","example-only-long-password");
+  await page.click("#accountLogin button");
+  await page.waitForSelector("#workspace");
+  assert.doesNotMatch(await page.innerText("#workspace"),/Written offline/);
+  await page.click("#account");
+  await page.waitForSelector("#signedInAs:text('Signed in as second')");
+  await page.click("#sessions form[method=dialog] button");
+  await page.click("#lock");
+  await page.waitForSelector("#username");
+  assert.equal(await page.evaluate(()=>localStorage.getItem("nodeira-browser-session")),null);
+}
+(async()=>{
+  const browser=await chromium.launch({channel:"chromium",args:["--disable-dev-shm-usage"]});
+  try { await exercise(browser); } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
