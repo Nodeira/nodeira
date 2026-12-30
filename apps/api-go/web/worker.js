@@ -1,5 +1,5 @@
 // The Go service prepends the build ID and exact list of public shell paths.
-// Leave the previous worker in control until all of its tabs have closed.
+// Switch future navigations only after the entire shell has been verified.
 const prefix = "nodeira-shell-";
 const cacheName = prefix + build;
 
@@ -18,6 +18,9 @@ self.addEventListener("install", event => {
       await caches.delete(cacheName);
       throw failed.reason;
     }
+    // Open tabs keep their in-memory editors. Never navigate a client on
+    // its behalf, even when it is running an older version of the app.
+    await self.skipWaiting();
   })());
 });
 

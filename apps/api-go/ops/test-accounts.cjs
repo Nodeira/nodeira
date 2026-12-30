@@ -9,6 +9,8 @@ async function exercise(browser) {
   page.setDefaultTimeout(10000);
   page.on("pageerror",error=>console.error(error.message));
   await page.goto(url);
+  assert.equal(await page.locator("header a[href='/backups']").count(),0);
+  await page.waitForFunction(()=>document.querySelector("#login img[src='/logo.svg']")?.naturalWidth>0);
   await page.fill("#username","test");
   await page.fill("#password","example-only-long-password");
   await page.check("#remember");
@@ -183,6 +185,7 @@ async function exercise(browser) {
   await page.waitForFunction(()=>!document.querySelector("#devices").textContent.includes("Desktop"));
   assert.equal((await sync()).status(),401);
   assert.equal(await page.textContent("#signedInAs"),"Signed in as test");
+  assert.equal(await page.locator("#sessions a[href='/backups']").isVisible(),true);
   const exported=page.waitForEvent("download");
   await page.click("#exportAccount");
   const archive=await exported;

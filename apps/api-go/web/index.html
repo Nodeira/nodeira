@@ -3,27 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <title>Nodeira</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/plugins.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<svg class="symbols" aria-hidden="true"><symbol id="brand" viewBox="0 0 44 44"><path fill="#68dbc5" d="M1 22 43 4 16 27Z"/><path fill="#258877" d="M1 22 43 4 14 39Z"/><path fill="#59c8b4" d="M16 27 43 4 30 43Z"/></symbol></svg>
 <header>
 <button id="toggle" aria-controls="explorer" aria-expanded="true" aria-label="Toggle explorer" hidden>☰</button>
-<svg width="28" height="28" aria-hidden="true"><use href="#brand"/></svg><strong>Nodeira</strong>
+<img width="28" height="28" alt="" src="/logo.svg"><strong>Nodeira</strong>
 <button id="commands" hidden>Commands</button>
 <button id="portable" hidden>Vault copy</button>
 <span id="status" role="status"></span>
-<a href="/backups" target="_blank" rel="noopener">Backups</a>
 <button id="account" hidden>Account</button>
 <button id="lock" hidden>Lock</button>
 </header>
-<div id="update" class="row" hidden><span role="status">Update ready. Wait for edits to save, then close all Nodeira tabs and reopen.</span><button type="button">Later</button></div>
+<div id="update" class="row" hidden><span role="status">Update ready. Refresh this tab after your edits are saved.</span><button type="button">Later</button></div>
 <main id="welcome">
 <section id="login">
-<svg width="52" height="52" aria-hidden="true"><use href="#brand"/></svg>
+<img width="52" height="52" alt="" src="/logo.svg">
 <h1>Open your vaults</h1>
 <form id="accountLogin" hidden>
 <p id="accountIntro">Sign in to sync your notes. This browser keeps a local copy for offline edits.</p>
@@ -66,6 +65,8 @@
 <img id="phoneQR" width="220" height="220" alt="Private pairing code valid for ten minutes" hidden>
 <h3>Sessions</h3>
 <div id="devices"></div>
+<h3>Server administration</h3>
+<p><a href="/backups" target="_blank" rel="noopener">Download database backup</a> · Requires the operator token and includes all accounts.</p>
 <form method="dialog"><button>Close</button></form>
 </dialog>
 <div id="workspace" hidden>

@@ -1,5 +1,5 @@
 // Serve the embedded UI under three build identities on one loopback origin.
-// Only the build marker and a deliberately mismatched stylesheet vary.
+// Simulate the exclusive writer in the legacy shell and a broken install.
 const {chromium} = require("playwright");
 const http = require("node:http");
 const assert = require("node:assert/strict");
@@ -17,7 +17,7 @@ const proxy = http.createServer(async(req,res)=>{
       request.on("error",()=>res.destroy());
       return req.pipe(request);
     }
-    if (req.method!=="GET" || !/^\/(?:[a-z-]+\.(?:css|js))?$/.test(req.url))
+    if (req.method!=="GET" || !/^\/(?:update|logo\.svg|[a-z-]+\.(?:css|js))?$/.test(req.url))
       return res.writeHead(404).end();
     const mode = release;
     const response = await fetch(upstream+req.url);
@@ -28,6 +28,7 @@ const proxy = http.createServer(async(req,res)=>{
       if (req.url==="/worker.js") body = body.replace(/^const build = "[a-f0-9]+"/,'const build = "'+mode+'"');
       if (mode==="broken" && req.url==="/app.css") sentMismatch = true;
       else if (response.headers.has("x-nodeira-build")) res.setHeader("x-nodeira-build",mode);
+      if (req.url==="/app.js") body = body.replace('mode:"shared"','mode:"exclusive"');
       if (req.url==="/") body += "<!-- "+mode+" -->";
     }
     res.writeHead(response.status).end(body);
@@ -89,29 +90,30 @@ async function exercise(browser) {
   assert.ok(sentMismatch);
   assert.ok(await page.isHidden("#update"));
   release = "current";
-  assert.equal(await update(),"installed");
-  assert.equal(await build(),"previous");
-  await page.waitForSelector("#update");
-  assert.equal(await page.inputValue("#title"),title);
-  await page.click("#update button");
-  assert.ok(await page.isHidden("#update"));
-  await observer.evaluate(async()=>{
-    const worker = (await navigator.serviceWorker.ready).waiting;
-    window.watch = worker;
-  });
-  await page.close();
-  await observer.waitForFunction(()=>window.watch.state==="activated",null,{timeout:45000});
-  const current = (await fetch(upstream+"/")).headers.get("x-nodeira-build");
-  await context.setOffline(true);
+  const editor = page;
   page = await context.newPage();
-  await page.goto(base);
+  await page.goto(base+"/update");
+  await page.waitForURL(base+"/");
+  const current = (await fetch(upstream+"/")).headers.get("x-nodeira-build");
   assert.equal(await build(),current);
-  assert.ok(await page.isHidden("#update"));
+  await editor.waitForSelector("#update");
+  assert.equal(await editor.inputValue("#title"),title);
+  await editor.click("#update button");
+  assert.ok(await editor.isHidden("#update"));
   assert.deepEqual(await page.evaluate(async()=>(await caches.keys()).filter(k=>k.startsWith("nodeira-shell-"))),
     ["nodeira-shell-"+current]);
-  await login();
+  await context.setOffline(true);
+  const opening = login();
+  await page.waitForSelector("#problem:text('older version')");
+  // Refresh only the legacy writer. The waiting tab resumes on its own.
+  await editor.reload();
+  await opening;
   await page.waitForSelector("#title");
   assert.equal(await page.inputValue("#title"),title);
+  await editor.setInputFiles("#device",{name:"test.json",mimeType:"application/json",
+    buffer:Buffer.from(JSON.stringify({url:base,token}))});
+  await editor.waitForSelector("#title");
+  assert.equal(await editor.inputValue("#title"),title);
   disconnected = false;
   await context.setOffline(false);
   await synced();
@@ -120,7 +122,7 @@ async function exercise(browser) {
   assert.equal(feed.status,200);
   const rows = (await feed.json()).changes;
   assert.equal(rows.filter(r=>r.data.entry?.editor?.title===title).length,1);
-  console.log("Incomplete UI rejection, waiting worker, offline activation and queued edit replay passed");
+  console.log("Incomplete UI rejection, in-place upgrade, concurrent offline tabs and queued edit replay passed");
 }
 (async()=>{
   await new Promise(resolve=>proxy.listen(0,"127.0.0.1",resolve));

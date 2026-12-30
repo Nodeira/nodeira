@@ -19,7 +19,7 @@ import (
 var browser embed.FS
 var backups = template.Must(template.ParseFS(browser, "web/backups.html"))
 
-var shellPaths = []string{"/", "/app.css", "/app.js", "/accounts.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
+var shellPaths = []string{"/", "/logo.svg", "/app.css", "/app.js", "/accounts.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
 var shellBuild, worker = buildWorker("")
 var passwordBuild, passwordWorker = buildWorker("password")
 var ssoBuild, ssoWorker = buildWorker("oidc")
@@ -72,7 +72,7 @@ func buildWorker(mode string) (string, []byte) {
 func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 	shell := slices.Contains(shellPaths, r.URL.Path)
 	switch r.URL.Path {
-	case "/worker.js", "/backups", "/backups.css", "/backups.js":
+	case "/worker.js", "/update", "/update.js", "/backups", "/backups.css", "/backups.js":
 	default:
 		if !shell {
 			return false
@@ -93,11 +93,23 @@ func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 				mode, build, script = "oidc", ssoBuild, ssoWorker
 			}
 		}
+		if r.URL.Path == "/update" {
+			// This entry point must stay outside every offline shell.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<!doctype html><html lang="en" data-build="%s">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Update Nodeira</title><link rel="stylesheet" href="/app.css">
+<main id="welcome"><p role="status">Checking for the latest Nodeira version…</p></main>
+<script type="module" src="/update.js"></script></html>`, build)
+			return true
+		}
 		if shell {
 			w.Header().Set("X-Nodeira-Build", build)
 		}
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		} else if r.URL.Path == "/logo.svg" {
+			w.Header().Set("Content-Type", "image/svg+xml")
 		} else if strings.HasSuffix(r.URL.Path, ".css") {
 			w.Header().Set("Content-Type", "text/css")
 		} else {

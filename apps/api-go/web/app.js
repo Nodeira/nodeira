@@ -363,17 +363,35 @@ function standalone() {
   localMarkdown(book.server,destination);
 }
 
+// Only pre-multitab clients use the exclusive mode. Modern tabs can all
+// hold a shared lock while editing. Serialize the one-time transition so
+// an old, still-open editor cannot overwrite another tab's IndexedDB rows.
+let compatibleEditor;
+function waitForLegacyEditor() {
+  return compatibleEditor ??= new Promise((ready,reject)=>{
+    const hint = setTimeout(()=>{
+      $("problem").textContent = "An older version is editing notes. Once saved, refresh that tab. This one will continue automatically.";
+    },500);
+    navigator.locks.request("nodeira-writer",{mode:"shared"},()=>{
+      clearTimeout(hint);
+      $("problem").textContent = "";
+      ready();
+      return new Promise(done=>window.addEventListener("pagehide",done,{once:true}));
+    }).catch(error=>{clearTimeout(hint); reject(error);});
+  });
+}
+
 async function login(token,localOnly=false,direct=false) {
   if (busy || book) return;
   busy = true;
   $("problem").textContent = "";
   try {
     status("Connecting…");
+    await waitForLegacyEditor();
     book = localOnly ? await openLocal(refresh,status) : await connect(token, refresh, status);
     await book.start();
     $("welcome").hidden = true;
     for (const id of ["toggle","lock","workspace","commands","portable"]) $(id).hidden = false;
-    document.querySelector("header a").hidden = localOnly;
     const vaults = entries().filter(r => !r.data.entry);
     let prior;
     try { prior = layout(book.server + "/active"); } catch {}
@@ -657,25 +675,14 @@ $("quick").onclick = quickCapture;
 
 async function prepareOffline() {
   try {
-    const registration = await navigator.serviceWorker.register("/worker.js",{updateViaCache:"none"});
-    // An installed successor waits for every old tab. Never reload a live
-    // editor, including when the app is offline or saving a file.
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.addEventListener("controllerchange",()=>{
+        $("update").hidden = false;
+      });
+    }
+    await navigator.serviceWorker.register("/worker.js",{updateViaCache:"none"});
     const notice = $("update");
-    let dismissed;
-    notice.querySelector("button").onclick = ()=>{
-      dismissed = registration.waiting;
-      notice.hidden = true;
-    };
-    function showWaiting() {
-      const next = registration.waiting;
-      notice.hidden = !registration.active || !next || dismissed===next;
-    }
-    function watch() {
-      registration.installing?.addEventListener("statechange",showWaiting);
-      showWaiting();
-    }
-    registration.addEventListener("updatefound",watch);
-    watch();
+    notice.querySelector("button").onclick = ()=>{ notice.hidden = true; };
     await navigator.serviceWorker.ready;
     $("availability").textContent = "Offline ready · Stay signed in or reuse your device file to reopen saved notes.";
   } catch {

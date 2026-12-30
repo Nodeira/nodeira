@@ -364,7 +364,7 @@ async function exercise(browser) {
     return {files,storage:JSON.stringify(localStorage)};
   });
   assert.ok(cached.files.includes("/") && cached.files.includes("/app.js"));
-  assert.ok(cached.files.every(path => path === "/" || /^\/[a-z-]+\.(js|css)$/.test(path) && !path.includes("backup")));
+  assert.ok(cached.files.every(path => path === "/" || path === "/logo.svg" || /^\/[a-z-]+\.(js|css)$/.test(path) && !path.includes("backup")));
   assert.ok(!cached.storage.includes(token));
   const attempts = [];
   const mismatch = route => {
