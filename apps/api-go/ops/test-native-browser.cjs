@@ -199,7 +199,7 @@ async function exercise(browser) {
   await focus("entry","Note body");
   x("type","Keyboard draft");
   key("F6");
-  await focus("button","Keyboard draft");
+  await focus("link","Keyboard draft");
   key("F6");
   await focus("entry","Note body");
   key("ctrl+k");
