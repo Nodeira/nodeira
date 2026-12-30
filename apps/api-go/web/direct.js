@@ -57,7 +57,7 @@ export async function replaceOriginal(handle,base,text) {
 }
 
 // Separate from replica rows, asset uploads and portable vault archives.
-// The workspace writer lock covers this store too.
+// Only the standalone Markdown dialog shares a single draft slot per scope.
 async function storage(scope) {
   const open = indexedDB.open("nodeira-markdown",1);
   open.onupgradeneeded = ()=>open.result.createObjectStore("drafts");
@@ -80,7 +80,21 @@ async function storage(scope) {
   };
 }
 
-export async function localMarkdown(scope,destination) {
+export function localMarkdown(scope,destination) {
+  return navigator.locks.request("nodeira-markdown/"+scope,{ifAvailable:true},async lock=>{
+    const dialog = document.getElementById("direct");
+    if (dialog.open || dialog.onclose) return;
+    if (!lock) {
+      document.getElementById("status").textContent = "Markdown draft open in another tab";
+      return;
+    }
+    const closed = new Promise(resolve=>dialog.addEventListener("close",resolve,{once:true}));
+    await openMarkdown(scope,destination);
+    await closed;
+  });
+}
+
+async function openMarkdown(scope,destination) {
   const dialog = document.getElementById("direct");
   if (dialog.open || dialog.onclose) return;
   const el = id=>dialog.querySelector("#md"+id);

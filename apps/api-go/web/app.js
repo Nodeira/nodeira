@@ -33,11 +33,20 @@ function hiddenWidgets() {
   return Array.isArray(ids) ? ids.filter(id=>widgets.some(w=>w.id===id)) : [];
 }
 
+// Keep navigation independent on reload, with the last layout as the
+// starting point for a newly opened tab.
+function layout(key) {
+  return sessionStorage.getItem(key) ?? localStorage.getItem(key);
+}
+function saveLayout(key,value) {
+  sessionStorage.setItem(key,value);
+  localStorage.setItem(key,value);
+}
 function remember() {
   if (!vault) return;
   try {
-    localStorage.setItem(book.server + "/active",vault);
-    localStorage.setItem(book.server + "/" + vault,JSON.stringify({
+    saveLayout(book.server + "/active",vault);
+    saveLayout(book.server + "/" + vault,JSON.stringify({
       hiddenWidgets:state.hiddenWidgets, destination:state.destination, showLinks:book.localOnly && state.showLinks,
       selected:state.selected, tabs:state.tabs, folded:[...state.folded], view:state.view
     }));
@@ -52,7 +61,7 @@ function activate(id) {
   vault = id;
   if (!states.has(id)) {
     let saved;
-    try { saved = JSON.parse(localStorage.getItem(book.server + "/" + id)); } catch {}
+    try { saved = JSON.parse(layout(book.server + "/" + id)); } catch {}
     states.set(id, {
       hiddenWidgets:saved?.hiddenWidgets, destination:saved?.destination, showLinks:saved?.showLinks,
       selected:saved?.selected, tabs:saved?.tabs ?? [], folded:new Set(saved?.folded),
@@ -305,28 +314,24 @@ function standalone() {
 }
 
 async function login(token,localOnly=false,direct=false) {
-  if (busy) return;
+  if (busy || book) return;
   busy = true;
   $("problem").textContent = "";
   try {
-    await navigator.locks.request("nodeira-writer", {ifAvailable:true}, async lock => {
-      if (!lock) throw Error("Close the other Nodeira tab first.");
-      status("Connecting…");
-      book = localOnly ? await openLocal(refresh,status) : await connect(token, refresh, status);
-      await book.start();
-      $("welcome").hidden = true;
-      for (const id of ["toggle","lock","workspace","commands","portable"]) $(id).hidden = false;
-      document.querySelector("header a").hidden = localOnly;
-      const vaults = entries().filter(r => !r.data.entry);
-      let prior;
-      try { prior = localStorage.getItem(book.server + "/active"); } catch {}
-      activate(vaults.find(r => r.id === prior)?.id ?? vaults[0]?.id);
-      if (state.selected && matchMedia("(max-width:700px)").matches) collapse(true);
-      if (direct) standalone();
-      else if (localOnly && !vault) snapshot();
-      else if (new URLSearchParams(location.search).has("capture") && vault) quickCapture();
-      await new Promise(resolve => window.addEventListener("pagehide", resolve, {once:true}));
-    });
+    status("Connecting…");
+    book = localOnly ? await openLocal(refresh,status) : await connect(token, refresh, status);
+    await book.start();
+    $("welcome").hidden = true;
+    for (const id of ["toggle","lock","workspace","commands","portable"]) $(id).hidden = false;
+    document.querySelector("header a").hidden = localOnly;
+    const vaults = entries().filter(r => !r.data.entry);
+    let prior;
+    try { prior = layout(book.server + "/active"); } catch {}
+    activate(vaults.find(r => r.id === prior)?.id ?? vaults[0]?.id);
+    if (state.selected && matchMedia("(max-width:700px)").matches) collapse(true);
+    if (direct) standalone();
+    else if (localOnly && !vault) snapshot();
+    else if (new URLSearchParams(location.search).has("capture") && vault) quickCapture();
   } catch (error) {
     $("problem").textContent = error.message;
     status("");
@@ -614,12 +619,13 @@ prepareOffline();
 function review(row,tools,content) {
   const warning = document.createElement("p");
   const kind = !row.data.entry ? "vault" : row.data.entry.file ? "file" : "page";
-  warning.textContent = "Both devices changed this "+kind+". The version you set aside will be saved in local "+
+  const tabs = !!row.variants;
+  warning.textContent = (tabs ? "Two tabs changed this " : "Both devices changed this ")+kind+". The version you set aside will be saved in local "+
     kind+" history."+(kind==="vault"?" New folders from both versions will be kept.":"");
   const comparison = document.createElement("div");
   comparison.id = "comparison";
   content.append(warning,comparison);
-  for (const [label,data] of [["Local draft",row.data],["Server · revision " + row.rev,row.conflict]]) {
+  for (const [label,data] of [[tabs?"First draft":"Local draft",row.data],[tabs?"Other draft":"Server · revision " + row.rev,row.conflict]]) {
     const panel = document.createElement("section");
     const add = (tag,value) => {
       const element = document.createElement(tag);
@@ -659,7 +665,7 @@ function review(row,tools,content) {
       for (const child of tools.children) child.disabled = false;
     }
   }
-  tools.append(button("Keep local", () => decide(true)),button("Use server", () => decide(false)));
+  tools.append(button(tabs?"Keep first":"Keep local", () => decide(true)),button(tabs?"Use other":"Use server", () => decide(false)));
 }
 
 $("attach").onclick = () => addFiles();

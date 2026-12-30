@@ -5,7 +5,7 @@ const url=process.argv[2];
 async function exercise(browser) {
   assert.match(url,/^http:\/\/127\.0\.0\.1:\d+$/);
   const context=await browser.newContext();
-  const page=await context.newPage();
+  let page=await context.newPage();
   page.setDefaultTimeout(10000);
   page.on("pageerror",error=>console.error(error.message));
   await page.goto(url);
@@ -28,6 +28,80 @@ async function exercise(browser) {
   await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event("online")));
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  // Let a peer deliberately miss a notification to exercise a stale
+  // editor deterministically, without relying on sub-millisecond timing.
+  const peer=await context.newPage();
+  peer.setDefaultTimeout(10000);
+  await peer.addInitScript(()=>{
+    const Native=BroadcastChannel;
+    window.BroadcastChannel=class extends Native {
+      constructor(name) {
+        super(name);
+        if (name.startsWith("nodeira-replica/")) this.addEventListener("message",event=>{
+          if (window.delayRefresh) event.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+  await peer.goto(url);
+  const title=(tab,value)=>tab.waitForFunction(value=>document.querySelector("#title")?.value===value,value);
+  const synced=tab=>tab.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  await title(peer,"Written offline");
+  await peer.fill("#title","First live edit");
+  await title(page,"First live edit");
+  await page.fill("#title","Written offline");
+  await title(peer,"Written offline");
+  await synced(page);
+  await context.setOffline(true);
+  await peer.evaluate(()=>window.delayRefresh=true);
+  await page.fill("#title","First offline draft");
+  await page.waitForFunction(()=>document.querySelector("#status").textContent.includes("saved locally"));
+  await peer.fill("#title","Second offline draft");
+  await peer.evaluate(()=>window.delayRefresh=false);
+  for (const tab of [page,peer]) {
+    await tab.waitForSelector("#comparison");
+    const comparison=await tab.innerText("#comparison");
+    assert.match(comparison,/First offline draft/);
+    assert.match(comparison,/Second offline draft/);
+  }
+  await peer.getByText("Use other",{exact:true}).click();
+  await title(page,"Second offline draft");
+  await title(peer,"Second offline draft");
+  await peer.click("#new");
+  await peer.fill("#title","Independent note");
+  await page.waitForSelector("#tree :text('Independent note')");
+  assert.equal(await page.inputValue("#title"),"Second offline draft");
+  await page.fill("#title","Written offline");
+  await peer.waitForSelector("#tree :text('Written offline')");
+  await context.setOffline(false);
+  await synced(page);
+  await synced(peer);
+  // One tab owns a stalled upload. Kill it after a newer edit is
+  // durable, then verify the survivor drains the uncertain write.
+  let notify;
+  const uploading=new Promise(resolve=>{notify=resolve;});
+  let uploads=0;
+  const hold=async route=>{
+    if (!route.request().postDataJSON().changes.length) return route.continue();
+    uploads++;
+    notify(route.request().frame().page());
+  };
+  await context.route("**/v3/sync",hold);
+  await peer.fill("#title","Unacknowledged");
+  const leader=await uploading;
+  const survivor=leader===peer?page:peer;
+  await survivor.waitForSelector("#tree :text('Unacknowledged')");
+  await peer.fill("#title","Independent note");
+  await page.waitForSelector("#tree :text('Independent note')");
+  await page.waitForTimeout(850);
+  assert.equal(uploads,1);
+  await context.unroute("**/v3/sync",hold);
+  await leader.close();
+  page=survivor;
+  await synced(page);
+  await page.click("#new");
+  await page.fill("#title","After peer closed");
+  await synced(page);
   const start=await context.request.post(url+"/v3/auth/start",{data:{device:"Desktop"}});
   const pending=await start.json();
   const approval=await context.newPage();
@@ -41,7 +115,8 @@ async function exercise(browser) {
   const sync=()=>context.request.post(url+"/v3/sync",{headers:{Authorization:"Bearer "+token},data:{server:"",after:0,changes:[]}});
   const response=await sync();
   assert.equal(response.status(),200);
-  assert.match(await response.text(),/Written offline/);
+  const feed=await response.text();
+  for (const name of ["Written offline","Independent note","After peer closed"]) assert.ok(feed.includes(name));
   await approval.close();
   await page.click("#account");
   await page.locator("#devices .row").filter({hasText:"Desktop"}).getByText("Revoke").click();
@@ -53,7 +128,13 @@ async function exercise(browser) {
   const archive=await exported;
   assert.equal(archive.suggestedFilename(),"nodeira-account.zip");
   assert.equal(await archive.failure(),null);
+  const other=await context.newPage();
+  await other.goto(url);
+  await other.waitForSelector("#workspace");
   await page.click("#switchAccount");
+  await other.waitForSelector("#username");
+  assert.equal(await other.isVisible("#workspace"),false);
+  await other.close();
   await page.waitForSelector("#username");
   await page.fill("#username","second");
   await page.fill("#password","example-only-long-password");
@@ -63,7 +144,12 @@ async function exercise(browser) {
   await page.click("#account");
   await page.waitForSelector("#signedInAs:text('Signed in as second')");
   await page.click("#sessions form[method=dialog] button");
+  const transient=await context.newPage();
+  await transient.goto(url);
+  await transient.waitForSelector("#workspace");
+  assert.equal(await transient.evaluate(()=>localStorage.getItem("nodeira-browser-session")),null);
   await page.click("#lock");
+  await transient.waitForSelector("#username");
   await page.waitForSelector("#username");
   assert.equal(await page.evaluate(()=>localStorage.getItem("nodeira-browser-session")),null);
 }

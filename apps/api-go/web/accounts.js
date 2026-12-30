@@ -3,6 +3,30 @@ export function accounts(login) {
   const $ = id=>document.getElementById(id);
   const key = "nodeira-browser-session";
   let token,qr;
+  const channel = new BroadcastChannel("nodeira-accounts");
+  const requestId = crypto.randomUUID();
+  const epochKey = key+"/generation";
+  let generation, leaving = false;
+  function rotate() {
+    generation = crypto.randomUUID();
+    localStorage.setItem(epochKey,generation);
+  }
+  // The HttpOnly cookie is shared by all tabs. Invalidate old workspaces
+  // even when the handle was only kept for this browser session.
+  window.addEventListener("storage",event=>{
+    if (token && (event.key===epochKey || event.key===null) &&
+        generation!==localStorage.getItem(epochKey)) {
+      document.body.hidden = true;
+      location.reload();
+    }
+  });
+  channel.onmessage = ({data})=>{
+    if (data.ask && !leaving && token && !$("workspace").hidden && generation===localStorage.getItem(epochKey))
+      channel.postMessage({reply:data.ask,handle:token,generation});
+    if (data.reply===requestId && data.handle && !leaving && !token && $("workspace").hidden && !$("accountLogin").hidden &&
+        data.generation===localStorage.getItem(epochKey) && !$("username").value)
+      enter(data.handle,false).catch(err=>{ $("problem").textContent=err.message; });
+  };
   const connect = location.hash==="#connect";
   const callback = new URLSearchParams(location.hash.slice(1)).get("signed");
   const approving = connect || (callback && sessionStorage.getItem("nodeira-approve")==="yes");
@@ -97,7 +121,9 @@ export function accounts(login) {
   $("lock").onclick=()=>signOut(false);
   async function signOut(switching) {
     if(token) {
+      leaving = true;
       localStorage.removeItem(key);
+      rotate();
       try { await post("logout"); } catch { /* No persistent handle after offline lock. */ }
     }
     if (switching && approving) history.replaceState(null,"","/#connect");
@@ -105,9 +131,9 @@ export function accounts(login) {
   }
   async function enter(handle,remember) {
     if (!/^web_[A-Za-z0-9]+$/.test(handle)) return;
+    generation=localStorage.getItem(epochKey);
     token=handle;
     if (remember) localStorage.setItem(key,handle);
-    else localStorage.removeItem(key);
     if (approving) {
       try { await post("sessions"); }
       catch (err) { token=null; $("problem").textContent=err.message; return; }
@@ -131,7 +157,10 @@ export function accounts(login) {
     try {
       const response=await post("login",{username:$("username").value,password:$("password").value,remember:$("remember").checked});
       $("password").value="";
-      await enter((await response.json()).token,$("remember").checked);
+      const {token:handle}=await response.json();
+      if (!$("remember").checked) localStorage.removeItem(key);
+      rotate();
+      await enter(handle,$("remember").checked);
     } catch (err) { $("problem").textContent=err.message; }
     finally { button.disabled=false; }
   };
@@ -143,6 +172,8 @@ export function accounts(login) {
   $("sso").hidden=auth!=="oidc";
   try {
     const saved=localStorage.getItem(key);
+    if (callback) { localStorage.removeItem(key); rotate(); }
     if (callback || saved) enter(callback||saved,!callback).catch(err=>{ $("problem").textContent=err.message; });
+    else channel.postMessage({ask:requestId});
   } catch { /* Local storage can be disabled. */ }
 }
