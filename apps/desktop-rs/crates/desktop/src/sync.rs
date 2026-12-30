@@ -1,5 +1,6 @@
 //! Incremental, single-owner replication. The durable SQLite page store contains
 //! drafts, and page_base tracks the last server value independently for each ID.
+pub(crate) mod account;
 mod download;
 pub(super) mod recovery;
 #[cfg(windows)]

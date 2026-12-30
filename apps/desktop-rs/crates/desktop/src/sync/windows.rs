@@ -56,6 +56,11 @@ pub(crate) fn startup() -> Result<Startup> {
         .ok_or("Missing Windows application data directory")?
         .join("nodeira-notes")
         .join("nodeira-device.json");
+    // A null selector means the user explicitly signed out. Do not silently
+    // reactivate an old device file. Explicit --pair still works.
+    if !pair && path.with_file_name("account.json").try_exists()? {
+        return Ok(Startup::Open(None));
+    }
     if !pair {
         return Ok(Startup::Open(if path.try_exists()? {
             Some(read_device(&fs::read(path)?)?)

@@ -114,38 +114,23 @@ fn launch() -> eframe::Result {
             if let Some(provider) = craft_ui_contract::fonts::system_font_provider("en") {
                 cc.egui_ctx.add_font_provider(provider);
             }
-            let mut app = Desktop::new()?;
-            #[cfg(not(windows))]
-            let (profile, client) = (store::profile()?, sync::Client::configured()?);
-            #[cfg(windows)]
-            let (profile, client) = (store::profile_for(paired.is_some())?, paired);
-            let mut storage = store::Store::open(profile)?;
-            let loaded = storage.load()?;
-            let fresh = loaded.is_none();
-            if let Some((active, vaults)) = loaded {
-                app.vaults = vaults;
-                app.active = active;
-            } else if std::env::var_os("NODEIRA_DEMO").is_none() {
-                app.vaults = vec![Vault::empty("Personal".into())];
-            }
-            app.extensions.load(&storage.root);
-            app.extensions.prepare(&mut app.vaults, app.active);
-            storage.save(app.active, &app.vaults)?;
-            if let Some(client) = client {
-                app.sync = Some(sync::Sync::open(&storage, fresh, client)?);
-            }
-            app.start_capture = capture;
-            #[cfg(unix)]
-            match capture::listen(&storage.root, cc.egui_ctx.clone()) {
-                Ok(rx) => app.capture_rx = Some(rx),
-                Err(err) => app.error = Some(format!("Quick capture unavailable: {err}")),
-            }
-            match direct::LocalFile::recover(&storage.root) {
-                Ok(recovered) => app.local = recovered,
-                Err(e) => app.error = Some(format!("Markdown recovery failed · {e}")),
-            }
-            app.local_visible = app.local.is_some() && !capture;
-            app.store = Some(storage);
+            let mut app = if let Some(account) = sync::account::Account::load()? {
+                let mut app = Desktop::open_profile(
+                    &cc.egui_ctx,
+                    account.profile()?,
+                    Some(account.client()?),
+                    capture,
+                )?;
+                app.login.active = true;
+                app.login.origin = account.origin().to_owned();
+                app
+            } else {
+                #[cfg(not(windows))]
+                let (profile, client) = (store::profile()?, sync::Client::configured()?);
+                #[cfg(windows)]
+                let (profile, client) = (store::profile_for(paired.is_some())?, paired);
+                Desktop::open_profile(&cc.egui_ctx, profile, client, capture)?
+            };
             if let Some((kind, dir)) = batch::argument() {
                 app.start_batch(kind, dir);
             }
@@ -211,6 +196,7 @@ struct Desktop {
     capture_draft: Option<capture::Draft>,
     start_capture: bool,
     capture_rx: Option<std::sync::mpsc::Receiver<()>>,
+    login: sync::account::Login,
     sync: Option<sync::Sync>,
     files: files::Viewer,
     local: Option<direct::LocalFile>,
@@ -232,6 +218,44 @@ struct Desktop {
     rename_folder: Option<Uuid>,
 }
 impl Desktop {
+    fn open_profile(
+        ctx: &egui::Context,
+        profile: std::path::PathBuf,
+        client: Option<sync::Client>,
+        capture: bool,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        #[cfg(not(unix))]
+        let _ = ctx;
+        let mut app = Desktop::new()?;
+        let mut storage = store::Store::open(profile)?;
+        let loaded = storage.load()?;
+        let fresh = loaded.is_none();
+        if let Some((active, vaults)) = loaded {
+            app.vaults = vaults;
+            app.active = active;
+        } else if std::env::var_os("NODEIRA_DEMO").is_none() {
+            app.vaults = vec![Vault::empty("Personal".into())];
+        }
+        app.extensions.load(&storage.root);
+        app.extensions.prepare(&mut app.vaults, app.active);
+        storage.save(app.active, &app.vaults)?;
+        if let Some(client) = client {
+            app.sync = Some(sync::Sync::open(&storage, fresh, client)?);
+        }
+        app.start_capture = capture;
+        #[cfg(unix)]
+        match capture::listen(&storage.root, ctx.clone()) {
+            Ok(rx) => app.capture_rx = Some(rx),
+            Err(err) => app.error = Some(format!("Quick capture unavailable: {err}")),
+        }
+        match direct::LocalFile::recover(&storage.root) {
+            Ok(recovered) => app.local = recovered,
+            Err(e) => app.error = Some(format!("Markdown recovery failed · {e}")),
+        }
+        app.local_visible = app.local.is_some() && !capture;
+        app.store = Some(storage);
+        Ok(app)
+    }
     fn new() -> nodeira_document::Result<Self> {
         Ok(Self {
             store: None,
@@ -242,6 +266,7 @@ impl Desktop {
             capture_draft: None,
             start_capture: false,
             capture_rx: None,
+            login: Default::default(),
             sync: None,
             files: Default::default(),
             local: None,
@@ -723,6 +748,16 @@ impl eframe::App for Desktop {
                         .size(12.)
                         .color(MUTED),
                     );
+                    if ui
+                        .small_button(if self.login.active {
+                            "Account"
+                        } else {
+                            "Sign in"
+                        })
+                        .clicked()
+                    {
+                        self.login.open = true;
+                    }
                     if let Some(sync) = &mut self.sync {
                         sync.status(ui);
                     }
@@ -792,6 +827,7 @@ impl eframe::App for Desktop {
             }
         }
         self.persist_workspace(ui, initialized || activity);
+        self.account_dialog(ui.ctx());
     }
 }
 

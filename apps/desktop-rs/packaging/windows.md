@@ -7,7 +7,15 @@ Local notes
 Open Nodeira.exe to start a local Personal vault. Your data stays under
 %LOCALAPPDATA%\nodeira-native, separate from the extracted app.
 
-Connect to your server
+Account sign-in (requires an account-enabled Go server)
+Select Sign in, enter the HTTPS origin and choose Continue. Copy the code
+and open the browser. Sign in and approve the code on your own server.
+Select Account to switch or sign out. Each account has a separate offline
+copy. Sign back in to sync pending edits. Sign-out on this PC leaves your
+browser signed in. If offline, revoke the session in the web app later.
+Keep %LOCALAPPDATA%\nodeira-notes private. It holds the account session.
+
+Legacy device file
 1. Obtain a new device JSON specifically for this PC from your server
    administrator. Keep this file private. It grants access to your notes.
 2. Close Nodeira and open Pair Nodeira.cmd. Select your device JSON,
