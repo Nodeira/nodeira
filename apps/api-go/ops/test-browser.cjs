@@ -82,7 +82,7 @@ async function exercise(browser) {
   await page.context().setOffline(false);
   await page.reload();
   await login();
-  await page.locator("#tree button").filter({hasText:"Field notes"}).click();
+  await page.locator("#tree a").filter({hasText:"Field notes"}).click();
   await page.getByText("Keep local").click();
   assert.equal(await first.textContent(),"Unsent browser draft");
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
@@ -90,7 +90,7 @@ async function exercise(browser) {
   assert.equal(final.data.entry.editor.blocks[0].content.map(run => run.text).join(""),"Unsent browser draft");
   await page.getByText("Move to Trash").click();
   await page.getByText("Trash",{exact:true}).click();
-  await page.locator("#tree button").filter({hasText:"Field notes"}).click();
+  await page.locator("#tree a").filter({hasText:"Field notes"}).click();
   await page.getByText("Restore",{exact:true}).click();
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
   const synced = () => page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
@@ -639,7 +639,7 @@ async function exercise(browser) {
   await fillFirst("Private restored copy");
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Local only · saved");
   await page.reload();
-  await openLocal(page);
+  await page.waitForSelector("#workspace");
   assert.equal(await first.textContent(),"Private restored copy");
   await page.click("#portable");
   await page.setInputFiles("#tar",archive);
@@ -651,7 +651,7 @@ async function exercise(browser) {
   await exportCopy(page,"edited-local");
   assert.deepEqual(localRequests,[]);
   page.off("request",watch);
-  await page.reload();
+  await page.click("#lock");
   await login();
   await treeItem("Milestones").click();
   assert.equal(await first.textContent(),"After lost acknowledgement");

@@ -17,6 +17,7 @@ export function accounts(login) {
     if (token && (event.key===epochKey || event.key===null) &&
         generation!==localStorage.getItem(epochKey)) {
       document.body.hidden = true;
+      history.replaceState(null,"","/");
       location.reload();
     }
   });
@@ -126,7 +127,7 @@ export function accounts(login) {
       rotate();
       try { await post("logout"); } catch { /* No persistent handle after offline lock. */ }
     }
-    if (switching && approving) history.replaceState(null,"","/#connect");
+    history.replaceState(null,"",switching && approving ? "/#connect" : "/");
     location.reload();
   }
   async function enter(handle,remember) {

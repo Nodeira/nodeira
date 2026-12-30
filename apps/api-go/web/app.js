@@ -10,7 +10,7 @@ import {pageHistory,settingsSummary} from "./history.js";
 import {namedId, palette, inspector, targets} from "./commands.js";
 import {connect,openLocal} from "./replica.js";
 import {editor, block, text} from "./editor.js";
-import {button, icons, vaultSettings, treeModel, drawTree} from "./explorer.js";
+import {button, icons, vaultSettings, treeModel, drawTree, noteURL} from "./explorer.js";
 
 const $ = id => document.getElementById(id);
 const status = message => { $("status").textContent = message; };
@@ -53,7 +53,35 @@ function remember() {
   } catch { /* Layout is optional. Document persistence is reported separately. */ }
 }
 
-function activate(id) {
+// The fragment stays out of HTTP requests and works with the offline shell.
+// Resolve the vault from the record so moving or renaming it keeps the URL.
+function route() {
+  const match = /^#\/(note|local)\/(.*)$/.exec(location.hash);
+  return match && {local:match[1]==="local",id:match[2]};
+}
+
+let pendingLink;
+function address(replace=false) {
+  const row = book.rows.get(state.selected);
+  const url = row?.data.entry ? noteURL(row.id,book.localOnly) : "/";
+  if (location.pathname+location.search+location.hash===url && history.state?.vault===vault) return;
+  const method = replace ? "replaceState" : "pushState";
+  history[method]({vault}, "", url);
+}
+
+function follow(link,fallback) {
+  const row = book.rows.get(link.id);
+  const owner = row?.data.entry && book.rows.get(row.data.vault);
+  if (!owner || (treeModel(owner.data.folders).hidden(row.data.entry.folder) && !row.conflict)) {
+    // A peer may have shared the link before the record finished syncing.
+    activate(fallback,{missing:link});
+    return;
+  }
+  activate(owner.id,{target:row});
+}
+
+function activate(id,{target,missing,empty=false}={}) {
+  pendingLink = missing;
   if (state) {
     state.query = $("search").value;
     state.scroll.set(state.selected,$("paper").scrollTop);
@@ -69,6 +97,13 @@ function activate(id) {
     });
   }
   state = states.get(id);
+  if (target) {
+    state.query = "";
+    const entry = target.data.entry;
+    state.view = entry.trashed ? "Trash" : "Files";
+    treeModel(book.rows.get(id).data.folders).reveal(entry.folder,state.folded);
+    selectPage(target.id);
+  } else if (missing || empty) state.selected = undefined;
   $("search").value = state.query;
   $("custom").hidden = true;
   refresh();
@@ -93,21 +128,28 @@ function addVault() {
     const id = crypto.randomUUID();
     book.edit({vault:id,name,icon:"folder",folders:[]});
     activate(id);
+    address();
   };
   dialog.showModal();
   field.focus();
 }
 
-function openPage(id) {
-  state.scroll.set(state.selected,$("paper").scrollTop);
+function selectPage(id) {
   state.selected = id;
   const entry = book.rows.get(id)?.data.entry;
   if (entry && !entry.trashed) {
     if (!state.tabs.includes(id)) state.tabs.push(id);
     state.destination = entry.folder??null;
   }
+}
+
+function openPage(id) {
+  pendingLink = null;
+  state.scroll.set(state.selected,$("paper").scrollTop);
+  selectPage(id);
   if (matchMedia("(max-width:700px)").matches) collapse(true);
   refresh();
+  address();
   focusEditor();
 }
 
@@ -194,7 +236,7 @@ function navigation() {
     if (state.view === "Tasks" && !entry.editor.blocks.some(b => b.kind === "core.check")) return false;
     return r.conflict || !query || [entry.editor.title,...entry.editor.blocks.map(text)].join(" ").toLowerCase().includes(query);
   });
-  drawTree({owner,pages,state,query,title,openPage,newPage,addFiles,current,remember,save:row => {
+  drawTree({owner,localOnly:book.localOnly,pages,state,query,title,openPage,newPage,addFiles,current,remember,save:row => {
     book.edit(row.data);
     refresh();
   }});
@@ -205,14 +247,17 @@ function navigation() {
 let releasePreview;
 function refresh(changed) {
   if (!state) return;
+  if (pendingLink && changed && (changed.has(pendingLink.id) ||
+      changed.has(book.rows.get(pendingLink.id)?.data.vault))) return follow(pendingLink,vault);
   if (!vault && entries().some(row => !row.data.entry))
-    return activate(entries().find(row => !row.data.entry).id);
+    return activate(entries().find(row => !row.data.entry).id,{missing:pendingLink});
   const owner = book.rows.get(vault);
   const selected = state.selected;
   const current = book.rows.get(selected);
   const model = treeModel(owner?.data.folders ?? []);
   if (current?.data.entry && model.hidden(current.data.entry.folder) && !current.conflict) {
     state.selected = undefined;
+    address(true);
     return refresh();
   }
   navigation();
@@ -236,6 +281,11 @@ function refresh(changed) {
   content.replaceChildren();
   const row = book.rows.get(selected);
   if (!row || row.data.vault !== vault) {
+    if (pendingLink) {
+      const message = document.createElement("p");
+      message.textContent = "This note is unavailable. Check your account, sync status or Trash.";
+      content.append(message);
+    }
     content.append(button(vault ? "＋ Create a note" : "＋ Create a vault", () => newPage()));
     return;
   }
@@ -271,7 +321,7 @@ function refresh(changed) {
     save(); refresh();
   }),button(entry.trashed ? "Restore" : "Move to Trash", () => {
     entry.trashed = !entry.trashed;
-    save(); state.selected = null; refresh();
+    save(); state.selected = null; refresh(); address(true);
   }));
   if (entry.file) {
     releasePreview = fileView(content,book,row,save,blocks =>
@@ -327,11 +377,16 @@ async function login(token,localOnly=false,direct=false) {
     const vaults = entries().filter(r => !r.data.entry);
     let prior;
     try { prior = layout(book.server + "/active"); } catch {}
-    activate(vaults.find(r => r.id === prior)?.id ?? vaults[0]?.id);
+    const fallback = vaults.find(r => r.id === prior)?.id ?? vaults[0]?.id;
+    const capture = new URLSearchParams(location.search).has("capture");
+    const link = route();
+    if (link && link.local===localOnly) follow(link,fallback);
+    else activate(fallback);
+    if (!pendingLink) address(true);
     if (state.selected && matchMedia("(max-width:700px)").matches) collapse(true);
     if (direct) standalone();
-    else if (localOnly && !vault) snapshot();
-    else if (new URLSearchParams(location.search).has("capture") && vault) quickCapture();
+    else if (localOnly && !vault && !pendingLink) snapshot();
+    else if (capture && vault) quickCapture();
   } catch (error) {
     $("problem").textContent = error.message;
     status("");
@@ -360,12 +415,25 @@ $("device").onchange = async event => {
 $("markdown").onclick = standalone;
 $("standalone").onclick = ()=>login(null,true,true);
 $("local").onclick = () => login(null,true);
-accounts(login);
+if (route()?.local) {
+  $("lock").onclick = ()=>{ history.replaceState(null,"","/"); location.reload(); };
+  login(null,true);
+} else accounts(login);
+window.addEventListener("popstate",event=>{
+  if (!state) return;
+  const link = route();
+  if (link && link.local!==book.localOnly) return location.reload();
+  if (link) follow(link,vault);
+  else if (!location.hash) {
+    const id = event.state?.vault;
+    activate(book.rows.has(id) ? id : vault,{empty:true});
+  }
+});
 window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 $("toggle").onclick = () => collapse(!$("workspace").classList.contains("collapsed"));
 $("addVault").onclick = addVault;
 $("new").onclick = () => newPage();
-$("vault").onchange = () => activate($("vault").value);
+$("vault").onchange = () => { activate($("vault").value); address(); };
 $("search").oninput = navigation;
 $("search").onkeydown = event=>{
   if (event.isComposing) return;
@@ -790,6 +858,7 @@ function snapshot() {
       const {layout,rows} = staged;
       states.set(rows[0].vault,{...layout,folded:new Set(layout.folded),query:"",scroll:new Map()});
       activate(rows[0].vault);
+      address();
       dialog.close();
     } catch (error) { info.textContent = error.message; }
     finally { freeze(false); }

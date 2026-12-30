@@ -77,7 +77,25 @@ export function vaultSettings(owner, vaults, save) {
 
 // Rebuild from current IDs after a pull. Never apply a stale selection to a
 // replacement record or to a different vault.
-export function drawTree({owner, pages, state, query, title, openPage, newPage, addFiles, save, current, remember}) {
+// Native anchors preserve middle-click, modified clicks and Copy Link.
+export function noteURL(id,localOnly) {
+  return "/#/"+(localOnly?"local":"note")+"/"+encodeURIComponent(id);
+}
+
+function noteLink(label,url,activate) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.textContent = label;
+  link.draggable = false; // The parent row handles moves within the tree.
+  link.onclick = event=>{
+    if (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    activate();
+  };
+  return link;
+}
+
+export function drawTree({owner, localOnly, pages, state, query, title, openPage, newPage, addFiles, save, current, remember}) {
   const tree = $("tree");
   const folders = owner.data.folders;
   const model = treeModel(folders);
@@ -220,7 +238,8 @@ export function drawTree({owner, pages, state, query, title, openPage, newPage, 
   function row(node, source, label, activate, parent, actions) {
     const line = document.createElement("div");
     line.className = "treeRow";
-    const item = button(label,activate);
+    const item = source.folder ? button(label,activate) :
+      noteLink(label,noteURL(source.id,localOnly),activate);
     item.dataset.key = source.id;
     item.title = label;
     const folder = source.folder;
@@ -256,7 +275,11 @@ export function drawTree({owner, pages, state, query, title, openPage, newPage, 
     }
     line.append(item);
     if (controls.childElementCount) line.append(more);
-    line.oncontextmenu = e => { e.preventDefault(); more.click(); };
+    line.oncontextmenu = e => {
+      if (e.target.closest("a")) return;
+      e.preventDefault();
+      more.click();
+    };
     node.append(line,controls);
     rows.push({item,parent,folder});
     item.onkeydown = e => {
@@ -312,7 +335,7 @@ export function drawTree({owner, pages, state, query, title, openPage, newPage, 
         if (expanded) state.folded.add(f.id);
         else state.folded.delete(f.id);
         remember();
-        drawTree({owner,pages,state,query,title,openPage,newPage,addFiles,save,current,remember});
+        drawTree({owner,localOnly,pages,state,query,title,openPage,newPage,addFiles,save,current,remember});
       };
       const actions = f.trashed ? [] : [
         ["New note", () => newPage(f.id)],

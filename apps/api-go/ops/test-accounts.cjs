@@ -16,7 +16,10 @@ async function exercise(browser) {
   await page.waitForSelector("#workspace");
   assert.equal(await page.locator("#vault option:checked").textContent(),"Personal");
   await page.click("#new");
+  const firstURL=page.url();
+  assert.match(firstURL, /\/#\/note\/[0-9a-f-]{36}$/);
   await page.fill("#title","A synced note");
+  assert.equal(page.url(),firstURL);
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
   await page.waitForFunction(()=>document.querySelector("#availability").textContent.includes("Offline ready"));
   await context.setOffline(true);
@@ -28,6 +31,63 @@ async function exercise(browser) {
   await context.setOffline(false);
   await page.evaluate(()=>window.dispatchEvent(new Event("online")));
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  const secondURL=page.url();
+  assert.notEqual(firstURL,secondURL);
+  const link=page.locator("#tree a").filter({hasText:"A synced note"});
+  assert.equal(await link.evaluate(a=>a.href),firstURL);
+  const checkTitle=(tab,value)=>tab.waitForFunction(value=>document.querySelector("#title")?.value===value,value);
+  for (const options of [{button:"middle"},{modifiers:["Control"]}]) {
+    const [opened]=await Promise.all([context.waitForEvent("page",{timeout:5000}),link.click(options)]);
+    await checkTitle(opened,"A synced note");
+    assert.equal(opened.url(),firstURL);
+    assert.equal(page.url(),secondURL);
+    assert.equal(await page.inputValue("#title"),"Written offline");
+    await opened.close();
+  }
+  await link.click();
+  assert.equal(page.url(),firstURL);
+  assert.equal(context.pages().length,1);
+  await page.goBack();
+  await checkTitle(page,"Written offline");
+  await page.goForward();
+  await checkTitle(page,"A synced note");
+  await page.goBack();
+  await checkTitle(page,"Written offline");
+  // Open a copied link in a fresh profile. Sign-in must resume the
+  // target even when this user last selected another note.
+  const fresh=await browser.newPage();
+  await fresh.goto(firstURL);
+  await fresh.fill("#username","test");
+  await fresh.fill("#password","example-only-long-password");
+  await fresh.click("#accountLogin button");
+  await checkTitle(fresh,"A synced note");
+  await fresh.click("#addVault");
+  await fresh.fill("#name","Separate vault");
+  await fresh.click("#nameDialog .primary");
+  await fresh.click("#new");
+  await fresh.fill("#title","Different vault note");
+  const crossURL=fresh.url();
+  await fresh.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");
+  await fresh.goto(firstURL);
+  await checkTitle(fresh,"A synced note");
+  assert.equal(await fresh.textContent("#vault option:checked"),"Personal");
+  await fresh.goBack();
+  await checkTitle(fresh,"Different vault note");
+  assert.equal(fresh.url(),crossURL);
+  await fresh.goto(url+"/#/note/00000000-0000-0000-0000-000000000000");
+  await fresh.waitForSelector("#content :text('This note is unavailable')");
+  assert.equal(await fresh.locator("#title").count(),0);
+  await fresh.close();
+  await context.setOffline(true);
+  const offline=await context.newPage();
+  await offline.goto(firstURL);
+  await checkTitle(offline,"A synced note");
+  await offline.close();
+  await context.setOffline(false);
+  // Keep the existing fixture focused on the second note in a new tab.
+  await link.click();
+  await page.goBack();
+  await checkTitle(page,"Written offline");
   // Let a peer deliberately miss a notification to exercise a stale
   // editor deterministically, without relying on sub-millisecond timing.
   const peer=await context.newPage();
