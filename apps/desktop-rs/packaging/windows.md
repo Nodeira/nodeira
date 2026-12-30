@@ -15,6 +15,9 @@ copy. Sign back in to sync pending edits. Sign-out on this PC leaves your
 browser signed in. If offline, revoke the session in the web app later.
 Keep %LOCALAPPDATA%\nodeira-notes private. It holds the account session.
 
+Account > Export everything saves a ZIP of all synced vaults, files and
+history. Sync pending changes first. This archive is unencrypted.
+
 Legacy device file
 1. Obtain a new device JSON specifically for this PC from your server
    administrator. Keep this file private. It grants access to your notes.

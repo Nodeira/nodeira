@@ -204,6 +204,7 @@ impl Desktop {
         }
         let mut ready = None;
         let mut logout = false;
+        let sync = self.sync.as_mut();
         let login = &mut self.login;
         if let Some(rx) = &login.pending {
             ctx.request_repaint_after(Duration::from_millis(150));
@@ -229,6 +230,13 @@ impl Desktop {
             } else {
                 "Sign in to Nodeira"
             });
+            if let Some(sync)=sync && login.pending.is_none() {
+                ui.label("Download all synced vaults, notes, files and history as a private ZIP. Sync pending edits first.");
+                if ui.button("Export everything…").clicked() && sync.download.export(ctx,&sync.client) {
+                    login.open=false;
+                }
+                ui.separator();
+            }
             if login.active {
                 ui.label("Pending edits stay on this PC. Sign back in to resume syncing.");
                 if login.pending.is_none() {
@@ -347,6 +355,11 @@ mod tests {
         let data: serde_json::Value = serde_json::from_slice(&result)?;
         assert_eq!(data["server"], account.server.to_string());
         assert_eq!(data["changes"][0]["data"]["name"], "Personal");
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("account.zip");
+        signed.export_account(&path)?;
+        assert!(fs::read(&path)?.starts_with(b"PK"));
+        assert!(signed.export_account(&path).is_err());
         Ok(())
     }
     #[test]

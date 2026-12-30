@@ -6,14 +6,34 @@ pub(super) struct Download {
     token: Option<String>,
     running: Option<mpsc::Receiver<Result<PathBuf>>>,
     message: Option<String>,
+    personal: bool,
 }
 
 impl Client {
     fn download_backup(&self, token: &str, path: &Path) -> Result<()> {
+        self.download_file(
+            "backup",
+            "application/x-tar",
+            &format!("Bearer {token}"),
+            path,
+        )
+    }
+
+    pub(super) fn export_account(&self, path: &Path) -> Result<()> {
+        self.download_file("export", "application/zip", &self.auth, path)
+    }
+
+    fn download_file(
+        &self,
+        route: &str,
+        mime: &str,
+        authorization: &str,
+        path: &Path,
+    ) -> Result<()> {
         let mut response = self
             .agent
-            .get(format!("{}/v3/backup", self.url))
-            .header("Authorization", format!("Bearer {token}"))
+            .get(format!("{}/v3/{route}", self.url))
+            .header("Authorization", authorization)
             .config()
             .timeout_global(Some(Duration::from_secs(1800)))
             .build()
@@ -23,9 +43,9 @@ impl Client {
                 .headers()
                 .get("Content-Type")
                 .and_then(|v| v.to_str().ok())
-                != Some("application/x-tar")
+                != Some(mime)
         {
-            return Err("Expected a Nodeira backup".into());
+            return Err("Unexpected download format".into());
         }
         let size: u64 = response
             .headers()
@@ -44,19 +64,46 @@ impl Client {
 }
 
 impl Download {
+    pub(super) fn export(&mut self, ctx: &egui::Context, client: &Client) -> bool {
+        if self.running.is_some() {
+            return false;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("nodeira-account.zip")
+            .save_file()
+        else {
+            return false;
+        };
+        self.personal = true;
+        let client = client.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(client.export_account(&path).map(|_| path));
+            ctx.request_repaint();
+        });
+        true
+    }
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui, client: &Client) {
         if let Some(rx) = &self.running {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => {
                     ui.spinner();
-                    ui.label("Downloading backup…");
+                    ui.label(if self.personal {
+                        "Exporting account…"
+                    } else {
+                        "Downloading backup…"
+                    });
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                     return;
                 }
                 result => {
                     self.running = None;
                     self.message = Some(match result {
-                        Ok(Ok(path)) => format!("Saved backup to {}", path.display()),
+                        Ok(Ok(path)) => format!("Saved to {}", path.display()),
+                        _ if self.personal => "Export failed. Check your session and connection, then choose an unused filename.".into(),
                         Ok(Err(e)) if e.downcast_ref::<ureq::Error>().is_some_and(|e| matches!(e, ureq::Error::StatusCode(401))) =>
                             "Download token rejected. Use the separate backup token.".into(),
                         _ => "Download failed. Check the latest export, connection and available disk space. Choose a new filename.".into(),
@@ -65,6 +112,7 @@ impl Download {
             }
         }
         if ui.small_button("Download backup").clicked() {
+            self.personal = false;
             self.token = Some(String::new());
         }
         if let Some(message) = &self.message {
@@ -87,7 +135,7 @@ impl Download {
             ui.heading("Download server backup");
             ui.label(&client.url);
             ui.add_space(10.);
-            ui.label("The latest verified export includes all synced vaults, history and files. It may be several hours old. Save this unencrypted archive to private storage.");
+            ui.label("This operator backup contains all accounts and credentials. For just your own synced data, use Account → Export everything. Save backups privately.");
             ui.add_space(10.);
             let field = ui.add(egui::TextEdit::singleline(token).password(true)
                 .hint_text("Backup download token").desired_width(f32::INFINITY));
