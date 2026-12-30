@@ -98,6 +98,11 @@ async function exercise(browser) {
   await focused("#root");
   await tabTo("#newFolder");
   await key("Enter");
+  await focused("#tree input");
+  assert.ok(await page.locator("#tree input").evaluate(input=>{
+    const style=getComputedStyle(input);
+    return parseFloat(style.outlineWidth)>0 && parseFloat(style.outlineOffset)+parseFloat(style.outlineWidth)<=0;
+  }),"The folder focus ring must fit inside the scrollable tree");
   await type("Work");
   await key("Enter");
   await focused("#tree .folder");

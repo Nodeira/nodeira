@@ -88,7 +88,9 @@ dialog label{font-size:18px;font-weight:bold}
 #path{margin-right:auto;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
 #moveDialog select{display:block;margin:16px 0}
 #new{flex:1}
-#quick{background:#233b39;color:var(--accent);font-size:24px;line-height:1;font-weight:700}
+#quick{display:grid;place-items:center;align-self:stretch;width:44px;padding:0;background:#233b39;color:var(--accent)}
+#quick:hover{background:#2b4d48}
+#quick svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #palette,#capture{width:min(92vw,500px);max-width:none;padding:24px}
 #results{max-height:54vh;overflow:auto}
 #results button{display:block;width:100%}
@@ -190,7 +192,7 @@ dialog label{font-size:18px;font-weight:bold}
 #inspector button{overflow-wrap:anywhere}
 .inlineWidget span:has(progress){flex:1}
 .inlineWidget progress{display:block}
-#tree a:focus-visible,#tree button:focus-visible,#views button:focus-visible,#results button:focus-visible,#tabs button:focus-visible{outline-offset:-2px}
+#tree input:focus-visible,#tree a:focus-visible,#tree button:focus-visible,#views button:focus-visible,#results button:focus-visible,#tabs button:focus-visible{outline-offset:-2px}
 #markdown,#standalone{color:var(--accent);border:1px solid var(--line);font-size:14px}
 #standalone{margin-top:18px}
 #direct{width:min(1000px,95vw);max-width:95vw;max-height:94dvh;overflow:auto;padding:clamp(16px,3vw,32px)}
