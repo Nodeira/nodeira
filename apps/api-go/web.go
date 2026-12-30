@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
@@ -19,7 +20,19 @@ var browser embed.FS
 var backups = template.Must(template.ParseFS(browser, "web/backups.html"))
 
 var shellPaths = []string{"/", "/app.css", "/app.js", "/accounts.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
-var shellBuild, worker = buildWorker()
+var shellBuild, worker = buildWorker("")
+var passwordBuild, passwordWorker = buildWorker("password")
+var ssoBuild, ssoWorker = buildWorker("oidc")
+
+// Cache each public sign-in configuration as its own shell. Opening a local
+// recovery workspace must not contact any account or sync endpoint.
+func shellFile(path, mode string) []byte {
+	data := webFile(path)
+	if path == "/" && mode != "" {
+		return bytes.Replace(data, []byte(`<html lang="en">`), []byte(`<html lang="en" data-auth="`+mode+`">`), 1)
+	}
+	return data
+}
 
 func webFile(path string) []byte {
 	if path == "/bundled.js" {
@@ -39,7 +52,7 @@ func webFile(path string) []byte {
 	return data
 }
 
-func buildWorker() (string, []byte) {
+func buildWorker(mode string) (string, []byte) {
 	source := webFile("/worker.js")
 	paths, err := json.Marshal(shellPaths)
 	if err != nil {
@@ -49,7 +62,7 @@ func buildWorker() (string, []byte) {
 	hash.Write(source)
 	hash.Write(paths)
 	for _, path := range shellPaths {
-		fmt.Fprintf(hash, "%x", sha256.Sum256(webFile(path)))
+		fmt.Fprintf(hash, "%x", sha256.Sum256(shellFile(path, mode)))
 	}
 	build := fmt.Sprintf("%x", hash.Sum(nil))
 	prelude := fmt.Sprintf("const build = %q, paths = %s;\n", build, paths)
@@ -73,8 +86,15 @@ func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if r.Method == http.MethodGet && r.URL.Path != "/backups" {
+		mode, build, script := "", shellBuild, worker
+		if s.auth != nil {
+			mode, build, script = "password", passwordBuild, passwordWorker
+			if s.auth.oidc != nil {
+				mode, build, script = "oidc", ssoBuild, ssoWorker
+			}
+		}
 		if shell {
-			w.Header().Set("X-Nodeira-Build", shellBuild)
+			w.Header().Set("X-Nodeira-Build", build)
 		}
 		if r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -84,9 +104,9 @@ func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "text/javascript")
 		}
 		if r.URL.Path == "/worker.js" {
-			w.Write(worker)
+			w.Write(script)
 		} else {
-			w.Write(webFile(r.URL.Path))
+			w.Write(shellFile(r.URL.Path, mode))
 		}
 		return true
 	}

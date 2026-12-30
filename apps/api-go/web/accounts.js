@@ -117,11 +117,10 @@ export function accounts(login) {
   };
   $("sso").onclick=()=>sessionStorage.setItem("nodeira-approve",approving?"yes":"no");
   if (approving) $("accountIntro").textContent="Sign in to authorize your Nodeira app, then enter the code shown on that device.";
-  fetch("/v3/auth/options",{cache:"no-store"}).then(async response=>{
-    if (!response.ok) return;
-    $("accountLogin").hidden=false;
-    $("sso").hidden=!(await response.json()).oidc;
-  }).catch(()=>{});
+  const auth = document.documentElement.dataset.auth;
+  if (!auth) return;
+  $("accountLogin").hidden=false;
+  $("sso").hidden=auth!=="oidc";
   try {
     const saved=localStorage.getItem(key);
     if (callback || saved) enter(callback||saved,!callback).catch(err=>{ $("problem").textContent=err.message; });
