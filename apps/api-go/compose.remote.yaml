@@ -1,0 +1,12 @@
+services:
+  sync:
+    env_file: ./runtime/nodeira-pilot/remote.env
+    volumes:
+      - ./runtime/nodeira-pilot/sync.pem:/cert.pem:ro
+      - ./runtime/nodeira-pilot/sync.key:/cert.key:ro
+      - ./runtime/nodeira-pilot/ca.pem:/ca.pem:ro
+    environment:
+      NODEIRA_TLS_CA: /ca.pem
+      NODEIRA_INDIVIDUAL_DEVICES: "1"
+      NODEIRA_TLS_CERT: /cert.pem
+      NODEIRA_TLS_KEY: /cert.key

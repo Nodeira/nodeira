@@ -1,0 +1,7 @@
+[Unit]
+Description=Check Nodeira sync, database and verified backups
+
+[Service]
+Type=oneshot
+TimeoutStartSec=150
+ExecStart=/usr/bin/python3 %h/.local/lib/nodeira/monitor.py nodeira-native

@@ -1,4 +1,8 @@
-# Nodeira Android (native rewrite)
+# Nodeira Android
+
+For the Rust desktop and PostgreSQL service, install [Nodeira Notes](notes/README.md) from the `:notes` module. It uses a native block editor and pairs with the desktop device file.
+
+## Original Android app (`:app`)
 
 Native Android (Kotlin) replacement for the Expo/React Native `apps/mobile`. The note
 editor — the only Yjs/CRDT surface — is hosted in a **WebView** running the existing web

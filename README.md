@@ -12,7 +12,14 @@
 
 </div>
 
+[Account sign-in, offline notes and migration](apps/api-go/ops/accounts.md) for the Go service, web, Rust desktop and Android.
+
+
 An Obsidian-like, AI-enhanced note-taking application. Notes sync offline-first via Yjs CRDTs and are accessible to AI agents through CLI skill tool calls — making Nodeira a persistent "mind" for storing context across software development workflows.
+
+The native Rust desktop, Android Notes and Go sync service are currently being prepared for personal production. See [client coverage and first launch](docs/native-release.md), the [readiness checklist](docs/production-readiness.md) and [Linux deployment guide](apps/api-go/ops/deploy.md). The downloads below still target the legacy stack.
+
+See the [architecture decisions and implementation plan](./docs/adr/README.md) for the block editor, Rust desktop client and PostgreSQL API.
 
 ## Screenshots
 
@@ -101,7 +108,13 @@ cd apps/api && pnpm exec prisma migrate dev && cd ../..
 pnpm run dev
 ```
 
-Running the desktop app in development (it loads the web dev server):
+Run the [native Rust/Craft pilot](./apps/desktop-rs/README.md) independently. The pilot saves locally to its own SQLite profile and includes a daily Journal plugin. Try [per-page PostgreSQL sync across desktops and Android](./apps/api-go/README.md) in a separate profile. See [Android pairing](apps/mobile/notes/README.md).
+
+```bash
+cargo run --locked --manifest-path apps/desktop-rs/Cargo.toml -p nodeira-desktop
+```
+
+Running the Electron desktop app in development (it loads the web dev server):
 
 ```bash
 pnpm exec turbo run dev --filter=@nodeira/api    # 1. API server

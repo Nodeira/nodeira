@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "01940000-0000-7000-8000-000000000000",
+  "title": "",
+  "properties": {},
+  "blocks": [
+    {
+      "id": "01940000-0000-7000-8000-000000000001",
+      "kind": "core.paragraph",
+      "version": 1,
+      "content": [
+        {
+          "type": "text",
+          "text": "Café 👩🏿‍💻 مرحبا",
+          "marks": ["bold", "italic"],
+          "custom": true,
+          "link": "https://example.org"
+        }
+      ],
+      "props": {},
+      "children": []
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000002",
+      "kind": "vendor.live",
+      "version": 1,
+      "content": [
+        {
+          "vendor": true
+        }
+      ],
+      "props": {},
+      "children": [],
+      "settings": [1, 2]
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000003",
+      "kind": "core.paragraph",
+      "version": 2,
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "props": {},
+      "children": []
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000004",
+      "kind": "core.paragraph",
+      "version": 1,
+      "content": [
+        {
+          "type": "text",
+          "text": "hello",
+          "marks": ["highlight"]
+        }
+      ],
+      "props": {},
+      "children": []
+    },
+    {
+      "id": "01940000-0000-7000-8000-000000000005",
+      "kind": "core.paragraph",
+      "version": 1,
+      "content": [
+        {
+          "type": "pageRef",
+          "pageId": "01940000-0000-7000-8000-000000000001"
+        }
+      ],
+      "props": {},
+      "children": []
+    }
+  ]
+}

@@ -1,0 +1,230 @@
+{
+  "id": "1118754d-5d3f-4eec-a27f-e999618ec6a6",
+  "schemaVersion": 1,
+  "title": "",
+  "properties": {},
+  "blocks": [
+    {
+      "id": "b75babc0-eb33-4647-a032-d13a2cf18d95",
+      "kind": "core.paragraph",
+      "version": 1,
+      "props": {
+        "decoration": "callout"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Formatted note",
+          "marks": [
+            "bold",
+            "highlight-yellow",
+            "italic",
+            "rose",
+            "strike"
+          ],
+          "link": "https://example.org/"
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "76b1b56c-c984-4d16-a954-4eae2ab94af3",
+      "kind": "core.bullet",
+      "version": 1,
+      "props": {
+        "number": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "List item"
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "ab90c895-429b-4e2e-a8de-e532c8ae0292",
+      "kind": "core.bullet",
+      "version": 1,
+      "props": {
+        "number": 2,
+        "indent": 1
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Nested"
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "3d1705e6-7645-441b-bea5-d62b456a1bdb",
+      "kind": "core.code",
+      "version": 1,
+      "props": {
+        "language": "rust"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "fn main() {}"
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "2c5154de-ed2c-4dc5-b18d-73be8958c623",
+      "kind": "nodeira.table",
+      "version": 1,
+      "props": {
+        "rows": [
+          [
+            "Task",
+            "",
+            ""
+          ],
+          [
+            "Review",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ],
+          [
+            "",
+            "",
+            ""
+          ]
+        ]
+      },
+      "content": [],
+      "children": []
+    },
+    {
+      "id": "6c2af959-785b-4730-aaaa-e495e0d7fefb",
+      "kind": "nodeira.toggle",
+      "version": 1,
+      "props": {
+        "summary": "Details",
+        "body": "Collapsible text"
+      },
+      "content": [],
+      "children": []
+    },
+    {
+      "id": "368f3d5a-06cd-4ce6-9e4e-e84f9d55f078",
+      "kind": "nodeira.canvas",
+      "version": 1,
+      "props": {
+        "strokes": [
+          [
+            [
+              64,
+              57
+            ],
+            [
+              74,
+              62
+            ],
+            [
+              83,
+              67
+            ],
+            [
+              93,
+              72
+            ],
+            [
+              102,
+              77
+            ],
+            [
+              112,
+              82
+            ],
+            [
+              122,
+              87
+            ],
+            [
+              131,
+              92
+            ],
+            [
+              141,
+              97
+            ],
+            [
+              151,
+              102
+            ],
+            [
+              160,
+              108
+            ],
+            [
+              170,
+              113
+            ],
+            [
+              180,
+              118
+            ],
+            [
+              189,
+              123
+            ],
+            [
+              199,
+              128
+            ]
+          ]
+        ],
+        "cards": [
+          {
+            "id": "cfd289d3-a3f6-475d-a778-a49bab8b9a12",
+            "x": 25,
+            "y": 25,
+            "label": "Next steps",
+            "href": "",
+            "pageId": "",
+            "to": "",
+            "group": false
+          }
+        ]
+      },
+      "content": [],
+      "children": []
+    },
+    {
+      "id": "28a00b03-e392-44de-9f7b-b0bc8b0247c9",
+      "kind": "nodeira.divider",
+      "version": 1,
+      "props": {},
+      "content": [],
+      "children": []
+    },
+    {
+      "id": "a5fe2653-510c-4838-8644-6338081c59d7",
+      "kind": "nodeira.pdf",
+      "version": 1,
+      "props": {
+        "pageId": "4a17aa12-22b4-45c6-963a-a964caf928b9"
+      },
+      "content": [],
+      "children": []
+    },
+    {
+      "id": "945dd355-c960-4263-a10d-3107ed350be2",
+      "kind": "core.paragraph",
+      "version": 1,
+      "props": {},
+      "content": [],
+      "children": []
+    }
+  ]
+}
