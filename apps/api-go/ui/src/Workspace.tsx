@@ -12,14 +12,15 @@ import {
 import {ReminderButton} from './Integrations'
 import {QuickNotes} from './QuickNotes'
 import {Glyph,vaultIcons} from './icons'
-import {rail,sessions,pages,navigation,vaultEditor,explorerOpen,inspectorOpen,type WorkspaceActions} from './state'
+import {Settings} from "./Dialogs"
+import {settingsPage,rail,sessions,pages,navigation,vaultEditor,explorerOpen,inspectorOpen,type WorkspaceActions} from './state'
 
 const destinations = [['Files','folderOpen'],['Pinned','pin'],['Tasks','tasks'],['Trash','trash']] as const
 
 function AccountAvatar(){
  const name=sessions.useValue().find(device=>device.current)?.username
  const label=name?'Account settings · '+name:'Account settings'
- return <button id="account" hidden title={label} aria-label={label} aria-haspopup="dialog">
+ return <button id="account" hidden title={label} aria-label={label} aria-controls="sessions">
    <Avatar/>
  </button>
 }
@@ -27,7 +28,7 @@ function AccountAvatar(){
 function Rail({actions}:{actions:WorkspaceActions}) {
  const plugins=rail.useValue()
  const {view}=navigation.useValue()
- return <nav id="views" aria-label="Workspace views">
+ return <nav onClickCapture={e=>{if(!(e.target as Element).closest("#account"))settingsPage.set("")}} id="views" aria-label="Workspace views">
    <div className="railDestinations">
    <button id="quickDestination" aria-label="Quick Notes" title="Quick Notes" aria-pressed={view==="Quick Notes"}
      onClick={()=>actions.navigate("Quick Notes")}><Glyph name="note"/>Quick</button>
@@ -260,6 +261,7 @@ export function Workspace({actions}:{actions:WorkspaceActions}){
  const rightLabel=right?'Collapse inspector':'Show inspector'
  return <div id="workspace" hidden className={left?'':'collapsed'}>
   <Rail actions={actions}/>
+  <Settings/>
   <Explorer actions={actions}/>
   <div className="editorColumn">
     <div className="tabBar">

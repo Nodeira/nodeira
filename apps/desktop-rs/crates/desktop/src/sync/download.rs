@@ -3,41 +3,41 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Download {
-    token: Option<String>,
+    password: Option<String>,
     running: Option<mpsc::Receiver<Result<PathBuf>>>,
     message: Option<String>,
     personal: bool,
 }
 
 impl Client {
-    fn download_backup(&self, token: &str, path: &Path) -> Result<()> {
-        self.download_file(
-            "backup",
-            "application/x-tar",
-            &format!("Bearer {token}"),
-            path,
-        )
-    }
-
-    pub(super) fn export_account(&self, path: &Path) -> Result<()> {
-        self.download_file("export", "application/zip", &self.auth, path)
-    }
-
-    fn download_file(
-        &self,
-        route: &str,
-        mime: &str,
-        authorization: &str,
-        path: &Path,
-    ) -> Result<()> {
-        let mut response = self
+    fn download_backup(&self, password: &str, path: &Path) -> Result<()> {
+        let response = self
             .agent
-            .get(format!("{}/v3/{route}", self.url))
-            .header("Authorization", authorization)
+            .post(format!("{}/v3/backup", self.url))
+            .header("Authorization", &self.auth)
+            .header("Content-Type", "application/json")
+            .config()
+            .timeout_global(Some(Duration::from_secs(1800)))
+            .build()
+            .send(serde_json::to_vec(&serde_json::json!({"password":password}))?.as_slice())?;
+        Self::save_download(response, "application/x-tar", path)
+    }
+    pub(super) fn export_account(&self, path: &Path) -> Result<()> {
+        let response = self
+            .agent
+            .get(format!("{}/v3/export", self.url))
+            .header("Authorization", &self.auth)
             .config()
             .timeout_global(Some(Duration::from_secs(1800)))
             .build()
             .call()?;
+        Self::save_download(response, "application/zip", path)
+    }
+    fn save_download(
+        mut response: ureq::http::Response<ureq::Body>,
+        mime: &str,
+        path: &Path,
+    ) -> Result<()> {
         if response.status() != 200
             || response
                 .headers()
@@ -64,6 +64,15 @@ impl Client {
 }
 
 impl Download {
+    pub(super) fn begin_backup(&mut self) -> bool {
+        if self.running.is_some() {
+            return false;
+        }
+        self.personal = false;
+        self.password = Some(String::new());
+        true
+    }
+
     pub(super) fn export(&mut self, ctx: &egui::Context, client: &Client) -> bool {
         if self.running.is_some() {
             return false;
@@ -104,16 +113,12 @@ impl Download {
                     self.message = Some(match result {
                         Ok(Ok(path)) => format!("Saved to {}", path.display()),
                         _ if self.personal => "Export failed. Check your session and connection, then choose an unused filename.".into(),
-                        Ok(Err(e)) if e.downcast_ref::<ureq::Error>().is_some_and(|e| matches!(e, ureq::Error::StatusCode(401))) =>
-                            "Download token rejected. Use the separate backup token.".into(),
+                        Ok(Err(e)) if e.downcast_ref::<ureq::Error>().is_some_and(|e| matches!(e, ureq::Error::StatusCode(401|403))) =>
+                            "Check your current password and administrator access.".into(),
                         _ => "Download failed. Check the latest export, connection and available disk space. Choose a new filename.".into(),
                     });
                 }
             }
-        }
-        if ui.small_button("Download backup").clicked() {
-            self.personal = false;
-            self.token = Some(String::new());
         }
         if let Some(message) = &self.message {
             let response =
@@ -126,7 +131,7 @@ impl Download {
                 self.message = None;
             }
         }
-        let Some(token) = self.token.as_mut() else {
+        let Some(password) = self.password.as_mut() else {
             return;
         };
         let mut cancel = false;
@@ -137,20 +142,20 @@ impl Download {
             ui.add_space(10.);
             ui.label("This operator backup contains all accounts and credentials. For just your own synced data, use Account → Export everything. Save backups privately.");
             ui.add_space(10.);
-            let field = ui.add(egui::TextEdit::singleline(token).password(true)
-                .hint_text("Backup download token").desired_width(f32::INFINITY));
-            if token.is_empty() { field.request_focus(); }
+            let field = ui.add(egui::TextEdit::singleline(password).password(true)
+                .hint_text("Current administrator password").desired_width(f32::INFINITY));
+            if password.is_empty() { field.request_focus(); }
             ui.horizontal(|ui| {
                 cancel = ui.button("Cancel").clicked();
-                let enabled = (32..=256).contains(&token.trim().len());
+                let enabled = !password.is_empty() && password.len()<=1024;
                 ui.add_enabled(enabled, egui::Button::new("Choose location…")).clicked()
                     || (enabled && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
             }).inner
         });
         if cancel || modal.should_close() {
-            self.token = None;
+            self.password = None;
         } else if modal.inner {
-            let credential = self.token.take().unwrap();
+            let credential = self.password.take().unwrap();
             let Some(path) = rfd::FileDialog::new()
                 .set_file_name("nodeira-backup.tar")
                 .save_file()
@@ -162,11 +167,7 @@ impl Download {
             let (tx, rx) = mpsc::channel();
             self.running = Some(rx);
             std::thread::spawn(move || {
-                let _ = tx.send(
-                    client
-                        .download_backup(credential.trim(), &path)
-                        .map(|_| path),
-                );
+                let _ = tx.send(client.download_backup(&credential, &path).map(|_| path));
                 ctx.request_repaint();
             });
         }
@@ -176,36 +177,6 @@ impl Download {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    #[ignore = "Run with the disposable Compose export drill"]
-    fn download_real_export() -> Result<()> {
-        let port: u16 = std::env::var("NODEIRA_LOCAL_PORT")?.parse()?;
-        let client = Client::new(Device {
-            url: format!("http://127.0.0.1:{port}"),
-            token: std::env::var("NODEIRA_SYNC_TOKEN")?,
-            ca: None,
-        })?;
-        let output = tempfile::tempdir()?;
-        let path = output.path().join("download.tar");
-        assert!(
-            client
-                .download_backup(&std::env::var("NODEIRA_SYNC_TOKEN")?, &path)
-                .is_err()
-        );
-        assert!(!path.exists());
-        client.download_backup(&std::env::var("NODEIRA_DOWNLOAD_TOKEN")?, &path)?;
-        let unpack = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../api-go/ops/unpack.py");
-        assert!(
-            std::process::Command::new("python3")
-                .arg(unpack)
-                .arg(path)
-                .arg(output.path().join("verified"))
-                .status()?
-                .success()
-        );
-        Ok(())
-    }
-
     #[test]
     fn download_is_private_and_never_replaces_an_existing_file() {
         use std::io::{BufRead, BufReader};
@@ -225,9 +196,9 @@ mod tests {
                     .map_while(std::io::Result::ok)
                     .take_while(|l| !l.is_empty())
                     .collect::<Vec<_>>();
-                assert_eq!(headers[0], "GET /v3/backup HTTP/1.1");
+                assert_eq!(headers[0], "POST /v3/backup HTTP/1.1");
                 assert!(headers.iter().any(|h| {
-                    h.eq_ignore_ascii_case(&format!("authorization: bearer {}", "a".repeat(40)))
+                    h.eq_ignore_ascii_case(&format!("authorization: bearer {}", "d".repeat(40)))
                 }));
                 write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/x-tar\r\nConnection: close\r\n\r\ndump").unwrap();
             }

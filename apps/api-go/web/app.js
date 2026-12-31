@@ -1,5 +1,5 @@
 import {publishTasks,standaloneTask} from "./tasks.js";
-import {localAvatar,showReminders,updateReminderBadge,configureIntegrations,glyph,mount,palette,quickNotes,pages as openTabs,navigation as navState,vaultEditor,inspectorOpen,explorerOpen} from "./ui.js";
+import {sessions,settingsPage,localAvatar,showReminders,updateReminderBadge,configureIntegrations,glyph,mount,palette,quickNotes,pages as openTabs,navigation as navState,vaultEditor,inspectorOpen,explorerOpen} from "./ui.js";
 import {accounts} from "./accounts.js";
 import {figure} from "./format.js";
 import {isCanvasPage,pageBytes,pageLimit,listNumbers} from "./block-model.js";
@@ -23,6 +23,7 @@ const states = new Map();
 let book, vault, state, activeEditor, busy = false;
 
 const preview = document.documentElement.dataset.preview==="local";
+const previewSettings=preview&&new URLSearchParams(location.search).get("settings");
 mount({
   commands:()=>commands(true), portable:snapshot, newPage:()=>newPage(), newCanvas:()=>newCanvas(), addVault,
   quick:quickCapture, markdown:standalone, attach:()=>addFiles(), editVault,
@@ -640,7 +641,8 @@ async function login(token,localOnly=false,direct=false) {
     }
     if (!pendingLink) address(true);
     if (state.selected && matchMedia("(max-width:700px)").matches) collapse(true);
-    configureIntegrations({token,preview,loadTasks,active:()=>vault,open:id=>{follow({id,local:localOnly},vault);address();},
+    const demo=preview?(await import("/preview.js")).demoServer():undefined;
+    configureIntegrations({token,preview,demo,loadTasks,active:()=>vault,open:id=>{follow({id,local:localOnly},vault);address();},
       title:id=>{
         const row=book.rows.get(id),entry=row?.data.entry;
         if(entry&&!entry.trashed&&!treeModel(book.rows.get(row.data.vault)?.data.folders??[]).hidden(entry.folder))return title(entry.editor);
@@ -652,7 +654,13 @@ async function login(token,localOnly=false,direct=false) {
       $("localSettings").hidden=!localOnly;
       $("localCopy").onclick=snapshot;
       $("serverSettings").hidden=$("switchAccount").hidden=$("notificationSettings").hidden=true;
-      $("account").onclick=()=>$("sessions").showModal();
+      $("account").onclick=()=>settingsPage.set("profile");
+      if(preview){
+        sessions.set([{username:"Alex",id:"preview",name:"Preview browser",current:true,admin:true,revoke:()=>{}}]);
+        $("signedInAs").textContent="Alex · Local design preview";
+        $("notificationSettings").hidden=false;
+        if(["profile","notifications","apps","admin"].includes(previewSettings)) settingsPage.set(previewSettings);
+      }
     }
     if (direct) standalone();
     else if (localOnly && !vault && !pendingLink) snapshot();
@@ -710,7 +718,7 @@ $("search").onkeydown = event=>{
   event.preventDefault();
 };
 window.addEventListener("keydown", event => {
-  if (!state || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+  if (!$("sessions").hidden || !state || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
   if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase()==="o") {
     event.preventDefault();
     standalone();

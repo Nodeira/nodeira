@@ -11,7 +11,11 @@
 
 ## Managed first startup
 
-For Caddy installations without shell access, set `NODEIRA_BOOTSTRAP_USER` and inject `NODEIRA_BOOTSTRAP_PASSWORD` from an encrypted deployment secret for the first startup only. The service activates the reserved owner, verifies the stored password and refuses to replace an existing identity. After the service is healthy remove both mappings from the running service. Keep the generated password in a password manager. Subsequent starts use PostgreSQL.
+On a new Caddy installation, generate `NODEIRA_SETUP_TOKEN` in the encrypted Vigara Environment tab using **hex** with length **32**. Use a fresh secret for each installation. Deploy the generated stack and visit the normal public HTTPS address. Enter the token in **Create your owner account**, choose a username and a unique password of at least 15 characters, and save the password in your password manager. The browser signs you in. Use the same username and password on desktop and Android.
+
+Remove the setup secret from the environment after onboarding and redeploy. Only the unclaimed reserved owner can be activated, and only while there are no other accounts. The first successful request closes setup across all replicas, including after restart. Existing owner data stays attached. Without a token, public setup is disabled. Never send the token in a URL.
+
+Existing installations can continue to use the older bootstrap credential pair during provisioning. Never configure both methods together. For a forgotten password on an existing installation, use the operator reset procedure below. Setup cannot reset an existing account.
 
 ## Provision accounts
 
@@ -29,19 +33,19 @@ Use `owner` once for the existing workspace. Substitute `create sam` for `owner 
 ## Connect a client
 
 - **Web** — Open the service origin and sign in. Select **Stay signed in on this device** on a trusted browser to reopen cached notes offline. Wait for **Offline ready**. The browser stores a session handle and the server sets a separate HttpOnly cookie. Sessions expire after 30 days. SSO uses a browser-session cookie.
-- **Desktop and Android** — Choose **Sign in**, check the HTTPS server address, enter your username and password, and sign in directly. Only the session credential is saved by the app. Normal authenticated traffic extends native access for 90 days of inactivity. Revocation, password resets or expiry require another login. Older clients can still use browser approval.
+- **Desktop and Android** — Choose **Sign in**, check the HTTPS server address, enter your username and password, and sign in directly. Only the session credential is saved by the app. Normal authenticated traffic extends native access for 90 days of inactivity. Revocation, password resets or expiry require another login.
 - **Existing notes** — A desktop account opens its own local profile. Use `--local` for standalone notes. Import standalone notes deliberately. Android retains the original database for the previous feed. Sign back in to the same server and account to resume pending edits.
 - **Switch account** — Open **Account** in the desktop status bar or Android vault menu. Enter credentials for the new account in the app. On the web use **Account → Switch account**.
 - **Sign out** — Use **Account → Sign out on this PC** or **Sign out on this phone**. The browser remains signed in separately. On a shared machine also sign out of the browser. If offline, revoke the old session later from a connected browser. Sign-out keeps local data, including unsent edits. Legacy device files may still be valid and can be revoked separately.
 - **Lost device** — Use **Account** in the browser and revoke the relevant session. Revocation stops server access. Cached data remains on disk. Protect each OS profile, especially the desktop session file `nodeira-notes/account.json` in the local application data directory. Android uses encrypted preferences for credentials.
 
-After the first pull, clients save edits locally and exchange changed records with Go when online. Open attachments while online to cache them. Do not clear app or site storage with pending changes. Backups cover all accounts and exclude unsent changes. The separate operator download token is still required.
+After the first pull, clients save edits locally and exchange changed records with Go when online. Open attachments while online to cache them. Do not clear app or site storage with pending changes. Backups cover all accounts and exclude unsent changes.
 
 ## Downloads
 
 **Account → Export everything** saves a ZIP of the current user's synced data. A repeatable-read snapshot covers vaults, folders, pages, trash, plugin settings and data, retained revisions and original attachment bytes. JSON records use stable UUIDs. Match attachment filenames to their page ID. The ZIP excludes credentials, sessions, other accounts, local-only notes and unsynced changes. It is an export, not a database restore image.
 
-For disaster recovery, use **Account → Download database backup** with the separate operator download token. The public Go server runs PostgreSQL 17 `pg_dump` on request and returns a TAR containing `sync.dump` and its SHA-256 checksum. It includes all accounts and credential verifiers. Protect this file. No scheduled backup container or temporary PostgreSQL instance runs in the Caddy deployment. Vigara's filesystem policy is independent. A live database directory copy is not a substitute for a consistent PostgreSQL dump.
+For disaster recovery, open **Settings → Administration → Download database backup** and confirm your current password. The public Go server runs PostgreSQL 17 `pg_dump` on request and returns a TAR containing `sync.dump` and its SHA-256 checksum. It includes all accounts and credential verifiers. Protect this file. No scheduled backup container or temporary PostgreSQL instance runs in the Caddy deployment. Vigara's filesystem policy is independent. A live database directory copy is not a substitute for a consistent PostgreSQL dump.
 
 ## Optional OpenID Connect (deferred)
 
@@ -54,3 +58,11 @@ docker exec nodeira-native-sync /nodeira-sync accounts link alex https://issuer.
 ```
 
 Test **Sign in with SSO** in a fresh browser profile. Verify the expected vaults and a rejected unlinked identity. Email addresses never grant access.
+
+## Administration
+
+The reserved first account is the owner. Migration 8 grants this account administrator access without changing its username, password or data. Other accounts start as members. Administrators can create members and reset member passwords. Only the owner can reset another administrator’s password, promote or demote administrators, and save server policy. Password resets and role changes revoke active sessions and MCP grants for the affected user. The owner cannot be demoted.
+
+Administrators can view server health, storage, client releases and user roles. They can download all accounts in a PostgreSQL archive after confirming their password. Members can export their own data.
+
+Server settings apply immediately. The ntfy origin defaults to the deployment value until the owner saves a policy. An empty value disables delivery. Stored credentials stay bound to the original destination. The MCP toggle blocks authorization, token exchange and tool calls while off. Turning off new native sign-ins leaves existing sessions active.

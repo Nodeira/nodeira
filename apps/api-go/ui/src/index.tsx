@@ -13,7 +13,7 @@ import {Workspace} from './Workspace'
 import type {WorkspaceActions} from './state'
 import tokens from '../../../../packages/design-spec/tokens.json'
 export {glyph} from './icons'
-export {quickNotes,pages,rail,sessions,navigation,vaultEditor,inspectorOpen,explorerOpen} from './state'
+export {quickNotes,pages,rail,sessions,settingsPage,navigation,vaultEditor,inspectorOpen,explorerOpen} from './state'
 
 function TopBar({actions}:{actions:WorkspaceActions}){
  return <>

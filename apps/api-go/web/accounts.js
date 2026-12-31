@@ -1,9 +1,9 @@
-import {configureAvatar,sessions as deviceList} from "./ui.js";
+import {settingsPage,configureAvatar,sessions as deviceList} from "./ui.js";
 // The web handle alone cannot authorize requests. Its second half is HttpOnly.
 export function accounts(login) {
   const $ = id=>document.getElementById(id);
   const key = "nodeira-browser-session";
-  let token,qr;
+  let token;
   const channel = new BroadcastChannel("nodeira-accounts");
   const requestId = crypto.randomUUID();
   const epochKey = key+"/generation";
@@ -29,17 +29,23 @@ export function accounts(login) {
         data.generation===localStorage.getItem(epochKey) && !$("username").value)
       enter(data.handle,false).catch(err=>{ $("problem").textContent=err.message; });
   };
-  const connect = location.hash==="#connect";
   const callback = new URLSearchParams(location.hash.slice(1)).get("signed");
-  const approving = connect || (callback && sessionStorage.getItem("nodeira-approve")==="yes");
-  if (connect || callback) history.replaceState(null,"",location.pathname+location.search);
-  if (callback) sessionStorage.removeItem("nodeira-approve");
+  if (callback || location.hash==="#connect") history.replaceState(null,"",location.pathname+location.search);
   const message = text=>{ $("accountMessage").textContent=text; };
   async function post(action,body={}) {
     const headers = {"Content-Type":"application/json"};
     if (token) headers.Authorization = "Bearer "+token;
     const res=await fetch("/v3/auth/"+action,{method:"POST",redirect:"error",cache:"no-store",
       headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+    if (action==="setup" && !res.ok) {
+      if (res.status===403) throw Error("Check the setup token and try again.");
+      if (res.status===400) throw Error("Use a username starting with a letter or number and a separate password of 15 to 1024 bytes.");
+      if (res.status===409 || res.status===404) {
+        setupMode(false);
+        throw Error("Setup is closed. Sign in with the existing account.");
+      }
+      if (res.status!==429) throw Error("Could not confirm setup. Reload before retrying.");
+    }
     if (res.status===429) throw Error("Too many attempts. Try again in a minute.");
     if (res.status===410) throw Error("Unknown or expired code. Start sign-in on your device again.");
     if (!res.ok) throw Error(action==="login"?"Sign-in failed. Check your username and password.":"Session unavailable. Sign in again.");
@@ -72,7 +78,7 @@ export function accounts(login) {
   }
   function manage() {
     message("");
-    $("sessions").showModal();
+    settingsPage.set("profile");
     sessions().catch(err=>message(err.message));
   }
   $("account").onclick=manage;
@@ -96,32 +102,6 @@ export function accounts(login) {
     } catch(err) { message(err.message); }
     finally { button.disabled=false; }
   };
-  $("authorizeDevice").onsubmit=async event=>{
-    event.preventDefault();
-    try {
-      await post("approve",{code:$("code").value});
-      $("code").value="";
-      message("Approved. Return to the app to finish signing in.");
-      setTimeout(()=>sessions().catch(err=>message(err.message)),3500);
-    } catch(err) { message(err.message); }
-  };
-  function clearQR(){
-    if (qr) URL.revokeObjectURL(qr);
-    $("phoneQR").hidden=true;
-    $("phoneQR").removeAttribute("src");
-  }
-  $("showQR").onclick=async()=>{
-    try {
-      clearQR();
-      const response=await post("qr");
-      qr=URL.createObjectURL(await response.blob());
-      $("phoneQR").src=qr;
-      $("phoneQR").hidden=false;
-      message("Scan in Nodeira on Android within ten minutes. Keep this code private.");
-      await sessions();
-    } catch(err) { message(err.message); }
-  };
-  $("sessions").onclose=()=>{clearQR(); if ($("workspace").hidden) location.reload();};
   $("switchAccount").onclick=()=>signOut(true);
   $("lock").onclick=()=>signOut(false);
   async function signOut(switching) {
@@ -131,7 +111,7 @@ export function accounts(login) {
       rotate();
       try { await post("logout"); } catch { /* No persistent handle after offline lock. */ }
     }
-    history.replaceState(null,"",switching && approving ? "/#connect" : "/");
+    history.replaceState(null,"","/");
     location.reload();
   }
   async function enter(handle,remember) {
@@ -139,12 +119,6 @@ export function accounts(login) {
     generation=localStorage.getItem(epochKey);
     token=handle;
     if (remember) localStorage.setItem(key,handle);
-    if (approving) {
-      try { await post("sessions"); }
-      catch (err) { token=null; $("problem").textContent=err.message; return; }
-      manage();
-      return;
-    }
     $("lock").textContent="Sign out";
     $("account").hidden=false;
     await login(handle);
@@ -156,12 +130,37 @@ export function accounts(login) {
       token=null;
     }
   }
+  let settingUp=false;
+  const intro=$("accountIntro").textContent;
+  function setupMode(enabled) {
+    settingUp=enabled;
+    $("loginHeading").textContent=enabled?"Create your owner account":"Open your vaults";
+    $("accountIntro").textContent=enabled?"Enter the setup token from your server administrator. Choose a username and a password of at least 15 characters.":intro;
+    for (const id of ["setupToken","confirmPassword"]) {
+      $(id+"Row").hidden=!enabled;
+      $(id).required=enabled;
+      $(id).disabled=!enabled;
+      $(id).value="";
+    }
+    $("password").value="";
+    $("password").autocomplete=enabled?"new-password":"current-password";
+    $("password").minLength=enabled?15:0;
+    $("accountLogin").querySelector("button").textContent=enabled?"Create account":"Sign in";
+    $("sso").hidden=enabled||auth!=="oidc";
+  }
   $("accountLogin").onsubmit=async event=>{
     event.preventDefault();
     const button=event.currentTarget.querySelector("button");
     button.disabled=true;
     try {
-      const response=await post("login",{username:$("username").value,password:$("password").value,remember:$("remember").checked});
+      $("problem").textContent="";
+      const body={username:$("username").value,password:$("password").value,remember:$("remember").checked};
+      if (settingUp) {
+        if (body.password!==$("confirmPassword").value) throw Error("The passwords don’t match.");
+        body.setupToken=$("setupToken").value.trim();
+      }
+      const response=await post(settingUp?"setup":"login",body);
+      if (settingUp) setupMode(false);
       $("password").value="";
       const {token:handle}=await response.json();
       if (!$("remember").checked) localStorage.removeItem(key);
@@ -170,16 +169,21 @@ export function accounts(login) {
     } catch (err) { $("problem").textContent=err.message; }
     finally { button.disabled=false; }
   };
-  $("sso").onclick=()=>sessionStorage.setItem("nodeira-approve",approving?"yes":"no");
-  if (approving) $("accountIntro").textContent="Sign in to authorize your Nodeira app, then enter the code shown on that device.";
   const auth = document.documentElement.dataset.auth;
   if (!auth) return;
+  $("deviceLogin").hidden=true;
   $("accountLogin").hidden=false;
   $("sso").hidden=auth!=="oidc";
   try {
     const saved=localStorage.getItem(key);
     if (callback) { localStorage.removeItem(key); rotate(); }
     if (callback || saved) enter(callback||saved,!callback).catch(err=>{ $("problem").textContent=err.message; });
-    else channel.postMessage({ask:requestId});
+    else {
+      channel.postMessage({ask:requestId});
+      fetch("/v3/auth/options",{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)})
+        .then(res=>res.ok?res.json():null).then(options=>{
+          if (options?.setup && !token && $("workspace").hidden) setupMode(true);
+        }).catch(()=>{}); // Preserve normal sign-in and offline access.
+    }
   } catch { /* Local storage can be disabled. */ }
 }

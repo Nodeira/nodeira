@@ -76,9 +76,6 @@ services:
       identity: {condition: service_completed_successfully}
     environment:
       NODEIRA_DATABASE_URL: postgres://nodeira_app:${NODEIRA_APP_PASSWORD:?}@127.0.0.1:${NODEIRA_DB_PORT:-27452}/${NODEIRA_DATABASE_NAME:-nodeira}?sslmode=disable
-      NODEIRA_EXPORT_ROOT: /output/exports
-      NODEIRA_EXPORT_DB: ${NODEIRA_DATABASE_NAME:-nodeira}
-      NODEIRA_DOWNLOAD_TOKEN: ${NODEIRA_DOWNLOAD_TOKEN:?Supply a separate backup download token}
       NODEIRA_SYNC_TOKEN: ${NODEIRA_SYNC_TOKEN:?}
       NODEIRA_LOCAL_ADDR: 127.0.0.1:${NODEIRA_LOCAL_PORT:-27451}
       NODEIRA_LISTEN_TLS: ${NODEIRA_LISTEN_TLS:?}
@@ -90,11 +87,6 @@ services:
       NODEIRA_TLS_KEY: /state/private/identity/sync.key
     volumes:
       - certificates:/state:ro
-      - type: bind
-        source: "${NODEIRA_EXPORT_DIRECTORY:-/mnt/data/nodeira-native}"
-        target: /output
-        bind: {create_host_path: true}
-        read_only: true
     stop_grace_period: 55s
 
   backup:

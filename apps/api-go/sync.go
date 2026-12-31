@@ -55,10 +55,6 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
-	if r.URL.Path == "/v3/backup" {
-		s.backup.serve(w, r, token)
-		return
-	}
 	if s.remote {
 		if r.URL.Path == "/v3/enroll" {
 			enroll(s.db, w, r, token)
@@ -82,6 +78,10 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.user = user
+		if s.auth != nil && (r.URL.Path == "/v3/backup" || r.URL.Path == "/v3/admin") {
+			s.administration(w, r)
+			return
+		}
 		if s.auth != nil && strings.HasPrefix(r.URL.Path, "/v3/auth/") {
 			s.privateAuth(w, r)
 			return

@@ -7,7 +7,7 @@ type Reminder={id:string,vault:string,page:string,label:string,due:string,zone:s
 type Settings={origin:string,topic:string,enabled:boolean,priority:number,title:boolean,preview:boolean,hasToken:boolean,token?:string,clear?:boolean}
 type Connection={id:string,client:string,vaults:string[],write:boolean,created:string,last?:string,recent?:{tool:string,at:string}[]}
 type Panel='list'|'settings'|'apps'|'consent'
-type Access={loadTasks:()=>void,token:string|null,preview:boolean,open:(id:string)=>void,title:(id:string)=>string|undefined,active:()=>string}
+type Access={demo?:(path:string,body?:unknown)=>Promise<Response>,loadTasks:()=>void,token:string|null,preview:boolean,open:(id:string)=>void,title:(id:string)=>string|undefined,active:()=>string}
 let access:Access
 const panel=store<{mode:Panel,page?:string,query?:string}|null>(null)
 const alerts=store<Reminder[]>([])
@@ -37,7 +37,14 @@ const dateLabel=(value:string)=>new Date(value).toLocaleString(undefined,{dateSt
 const localTime=(d:Date)=>new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 const later=(minutes:number)=>new Date(Date.now()+minutes*60000).toISOString()
 function previewItems():Reminder[]{return JSON.parse(localStorage.getItem('nodeira-preview-reminders')||'[]')}
+export function authorized(path:string,body?:unknown){
+ if(access.demo)return access.demo(path,body)
+ if(!access.token?.startsWith('web_'))throw Error('Sign in to manage the server.')
+ return fetch('/v3/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},
+  body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store'})
+}
 async function request<T>(path:string,body?:unknown):Promise<T>{
+ if(access.demo&&path==='notifications')return (await access.demo(path,body)).json()
  if(!access.token)throw Error('Sign in to the Go server to use this feature.')
  const res=await fetch('/v3/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+access.token,'Content-Type':'application/json'},
   body:body?JSON.stringify(body):undefined,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
@@ -76,19 +83,16 @@ export function configureIntegrations(options:Access){
  else if(initialHash==='#/reminders')showReminders()
 }
 export function showReminders(page?:string){access.loadTasks();panel.set({mode:'list',page})}
-export function AccountActions(){
- return <div className="row accountActions"><button id="notificationSettings" onClick={()=>panel.set({mode:'settings'})}><IconBell/>Notifications</button>
-  <button onClick={()=>panel.set({mode:'apps'})}><IconBrandOpenai/><span>Connected apps</span> · MCP</button></div>
-}
 export function ReminderButton({id}:{id?:string}){
  const rows=alerts.useValue().filter(r=>!r.completed&&(!id||id===r.page))
  const title=id?'Remind me':'Reminders'
  return <button type="button" id={id?undefined:'reminderDestination'} aria-label={title} title={id&&rows[0]?dateLabel(rows[0].due):title}
    onClick={()=>showReminders(id)}><IconBell/>{!id&&'Alerts'}{rows.length>0&&<small>{rows.length>99?'99+':rows.length}</small>}</button>
 }
-function Modal({heading,children,wide=false,close}:{heading:string,children:ReactNode,wide?:boolean,close:()=>void}){
+function Modal({heading,children,wide=false,close,inline}:{inline?:boolean,heading:string,children:ReactNode,wide?:boolean,close:()=>void}){
  const ref=useRef<HTMLDialogElement>(null)
- useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close()},[])
+ useEffect(()=>{const d=ref.current;if(!d)return;d.showModal();return ()=>d.close()},[inline])
+ if(inline)return <div className="integration inlineSettings"><h2>{heading}</h2>{children}</div>
  return <dialog ref={ref} className={'integration'+(wide?' wide':'')} aria-label={heading} onCancel={e=>{e.preventDefault();close()}}>
   <div className="row dialogTitle">{heading.startsWith('Connect ')||heading==='Connected apps'?<IconBrandOpenai/>:<IconBell/>}<h2>{heading}</h2><button aria-label="Close" onClick={close}><IconX/></button></div>
   {children}
@@ -200,22 +204,22 @@ function Reminders({page}:{page?:string}){
  </Modal>
 }
 
-function Notifications({back}:{back:()=>void}){
+export function Notifications({back,inline}:{inline?:boolean,back:()=>void}){
  const [n,set]=useState<Settings>(),[support,setSupport]=useState(false),[sent,setSent]=useState(false)
  const {run,busy,message}=useTask()
  useEffect(()=>{run(async()=>{const data=await request<{settings:Settings,tokenSupported:boolean}>('notifications');set(data.settings);setSupport(data.tokenSupported)})},[])
- return <Modal heading="Notifications" close={back}>
-  {n&&!n.origin&&<p>The server administrator needs to set NODEIRA_NTFY_ORIGIN before delivery can be enabled.</p>}
+ return <Modal inline={inline} heading="Notifications" close={back}>
+  {n&&!n.origin&&<p>The server administrator needs to configure an ntfy server before delivery can be enabled.</p>}
   {n?.origin&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await request('notifications',n);back()})}}>
    <p>Publish reminders to {n.origin}. Use a private topic.</p>
    <Toggle label="Enable ntfy" value={n.enabled} update={enabled=>set({...n,enabled})}/>
    <label>Topic<input required pattern="[A-Za-z0-9_\-]+" maxLength={64} value={n.topic} onChange={e=>set({...n,topic:e.target.value})}/></label>
-   {support?<label>Access token<input type="password" autoComplete="new-password" placeholder={n.hasToken?'Saved · leave blank to keep':'Optional'} value={n.token||''} onChange={e=>set({...n,token:e.target.value})}/></label>:<p>Set NODEIRA_NTFY_KEY on the server to store a token.</p>}
+   {access.preview?<p>Design preview · no notifications will be sent.</p>:support?<label>Access token<input type="password" autoComplete="new-password" placeholder={n.hasToken?'Saved · leave blank to keep':'Optional'} value={n.token||''} onChange={e=>set({...n,token:e.target.value})}/></label>:<p>Set NODEIRA_NTFY_KEY on the server to store a token.</p>}
    {n.hasToken&&<Toggle label="Clear saved token" value={!!n.clear} update={clear=>set({...n,clear})}/>}
    <label>Priority<select value={n.priority} onChange={e=>set({...n,priority:Number(e.target.value)})}>{['Minimum','Low','Normal','High','Urgent'].map((v,i)=><option key={v} value={i+1}>{v}</option>)}</select></label>
    <Toggle label="Include reminder title" value={n.title} update={title=>set({...n,title})}/>
    <Toggle label="Include note preview" value={n.preview} update={preview=>set({...n,preview})}/>
-   <button type="button" disabled={busy||!n.topic} onClick={()=>run(async()=>{setSent(false);await request('notifications',{...n,test:true});setSent(true)})}>Send test notification</button>
+   <button type="button" disabled={access.preview||busy||!n.topic} onClick={()=>run(async()=>{setSent(false);await request('notifications',{...n,test:true});setSent(true)})}>Send test notification</button>
    {sent&&<p>Test sent.</p>}
    <div className="row dialogActions"><button type="button" onClick={back}>Cancel</button><button className="primary" disabled={busy}>Save</button></div>
   </form>}
@@ -248,7 +252,7 @@ function MCPSetup({online}:{online:boolean}){
  </section>
 }
 
-function Apps({query}:{query?:string}){
+export function Apps({query,inline}:{query?:string,inline?:boolean}){
  const {vaults}=navigation.useValue()
  const [ids,set]=useState<string[]>([]),[write,edit]=useState(false),[apps,update]=useState<Connection[]>([])
  const {run,busy,message}=useTask()
@@ -268,7 +272,7 @@ function Apps({query}:{query?:string}){
   const result=await request<{redirect:string}>('connectors',{action,query,vaults:ids,write})
   location.assign(result.redirect)
  })}
- return <Modal heading={query?'Connect '+client:'Connected apps'} close={close}>
+ return <Modal inline={inline} heading={query?'Connect '+client:'Connected apps'} close={close}>
   {query?<><strong>{account&&'Signed in as '+account}</strong><p>{client} can read notes, tasks, files, journal entries and reminders in the vaults you select. Only approve a connection you started in {client}. {codex&&'The browser will return to a local app on this computer.'}</p>
    <section>{vaults.map(v=><Toggle key={v.id} label={v.name} value={ids.includes(v.id)} update={on=>set(on?[...ids,v.id]:ids.filter(id=>id!==v.id))}/>)}</section>
    <Toggle label="Allow creating and editing notes, tasks, plugin entries and reminders" value={write} update={edit}/>

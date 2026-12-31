@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
+
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -33,11 +33,6 @@ func TestBrowserPrivateHTTPS(t *testing.T) {
 	const addr = "100.97.88.55:8443"
 	t.Setenv("NODEIRA_INDIVIDUAL_DEVICES", "1")
 	home := t.TempDir()
-	backup := &backupDownload{filepath.Join(home, "fixture.tar"), rand.Text() + rand.Text()}
-	if err := os.WriteFile(backup.path, []byte("HTTPS download fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
 	run := func(phase string) {
 		t.Helper()
 		root := t.TempDir()
@@ -47,7 +42,7 @@ func TestBrowserPrivateHTTPS(t *testing.T) {
 		identity := filepath.Join(root, "identity")
 		t.Setenv("NODEIRA_TLS_CERT", filepath.Join(identity, "sync.pem"))
 		t.Setenv("NODEIRA_TLS_KEY", filepath.Join(identity, "sync.key"))
-		api, err := remoteEndpoint(addr, db, backup)
+		api, err := remoteEndpoint(addr, db)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +78,7 @@ func TestBrowserPrivateHTTPS(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := exec.CommandContext(ctx, "node", "ops/test-https.cjs", home, phase, ln.Addr().String(), report.CAHash)
-		cmd.Env = append(os.Environ(), "NODEIRA_TEST_BACKUP="+backup.token)
+
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", phase, err, out)
 		} else {

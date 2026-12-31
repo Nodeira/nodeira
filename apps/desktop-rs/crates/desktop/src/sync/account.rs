@@ -232,6 +232,7 @@ impl Desktop {
             });
             if let Some(sync)=sync && login.pending.is_none() {
                 self.services.settings(ui,sync);
+if self.services.admin && ui.button("Download database backup…").clicked() && sync.download.begin_backup(){login.open=false;}
                 ui.label("Download all synced vaults, notes, files and history as a private ZIP. Sync pending edits first.");
                 if ui.button("Export everything…").clicked() && sync.download.export(ctx,&sync.client) {
                     login.open=false;

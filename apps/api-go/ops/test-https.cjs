@@ -60,12 +60,7 @@ async function exercise() {
     const details = await response.securityDetails();
     assert.equal(details.protocol,"TLS 1.3");
     assert.equal(details.issuer,"Nodeira private CA");
-    await page.fill("#token",token);
-    await page.click("button");
-    await page.waitForSelector("[role=alert]");
-    await page.fill("#token",process.env.NODEIRA_TEST_BACKUP);
-    const [download] = await Promise.all([page.waitForEvent("download"),page.click("button")]);
-    assert.deepEqual(fs.readFileSync(await download.path()),fs.readFileSync(path.join(home,"fixture.tar")));
+    assert.equal(response.status(),404);
     await page.goto(url);
     await page.getByText(/Offline ready/).waitFor();
     const synced = ()=>page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced");

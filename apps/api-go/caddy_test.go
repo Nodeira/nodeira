@@ -2,7 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
-	"strings"
+
 	"testing"
 )
 
@@ -16,7 +16,7 @@ func TestCaddy(t *testing.T) {
 	if !validPublicHost(host) {
 		t.Fatal(host)
 	}
-	handler := caddyHandler(host, server{remote: true, backup: &backupDownload{token: strings.Repeat("a", 64)}})
+	handler := caddyHandler(host, server{remote: true})
 	for _, tc := range []struct {
 		host, proto, origin, method, path string
 		code                              int
@@ -27,7 +27,7 @@ func TestCaddy(t *testing.T) {
 		{host, "https", "", "GET", "/readyz", 401},
 		{host, "https", "", "POST", "/v3/sync", 401},
 		{host, "https", "https://wrong.example", "POST", "/backups", 403},
-		{host, "https", "https://" + host, "POST", "/backups", 401},
+		{host, "https", "https://" + host, "POST", "/backups", 404},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		req.Host = tc.host

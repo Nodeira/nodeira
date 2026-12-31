@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -248,13 +249,19 @@ func testAccountUI(t *testing.T, script string) {
 	if err := upgrade(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if err := provisionAccount(ctx, db, "test", []string{"create", "test"}, passwordHash(passwordFixture)); err != nil {
-		t.Fatal(err)
-	}
-	if err := provisionAccount(ctx, db, "second", []string{"create", "second"}, passwordHash(passwordFixture)); err != nil {
-		t.Fatal(err)
-	}
 	auth := &authService{passwords: make(chan struct{}, 2), requests: map[string]*authorization{}}
+	if script == "ops/test-setup.cjs" {
+		key := rand.Text() + rand.Text()
+		auth.setupDigest = digest(key)
+		t.Setenv("NODEIRA_TEST_OWNER_KEY", key)
+	} else {
+		if err := provisionAccount(ctx, db, "test", []string{"create", "test"}, passwordHash(passwordFixture)); err != nil {
+			t.Fatal(err)
+		}
+		if err := provisionAccount(ctx, db, "second", []string{"create", "second"}, passwordHash(passwordFixture)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ts := httptest.NewUnstartedServer(server{db: db, remote: true, auth: auth})
 	auth.origin = "http://" + ts.Listener.Addr().String()
 	ts.Start()

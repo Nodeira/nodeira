@@ -1,5 +1,9 @@
 import {AvatarSettings} from "./Avatar"
-import {AccountActions} from './Integrations'
+import {Apps,Notifications} from './Integrations'
+import {Administration} from './Administration'
+import {useEffect} from 'react'
+import {settingsPage} from './state'
+import {IconBell,IconBrandOpenai,IconUser,IconShield,IconArrowLeft,IconDownload} from '@tabler/icons-react'
 import {Palette} from './Palette'
 import {sessions,type WorkspaceActions} from './state'
 import {IconDeviceLaptop,IconDeviceMobile,IconWorld} from '@tabler/icons-react'
@@ -16,11 +20,13 @@ export function Welcome({actions}:{actions:WorkspaceActions}){
  return (<main id="welcome">
 <section id="login">
 <img width="52" height="52" alt="" src="/logo.svg"/>
-<h1>Open your vaults</h1>
+<h1 id="loginHeading">Open your vaults</h1>
 <form id="accountLogin" hidden>
 <p id="accountIntro">Sign in to sync your notes. This browser keeps a local copy for offline edits.</p>
+<label id="setupTokenRow" hidden>Setup token<input id="setupToken" type="password" disabled autoComplete="off" maxLength={256}/></label>
 <label>Username<input id="username" autoComplete="username" required maxLength={128} autoCapitalize="none"/></label>
 <label>Password<input id="password" type="password" autoComplete="current-password" required maxLength={1024}/></label>
+<label id="confirmPasswordRow" hidden>Confirm password<input id="confirmPassword" type="password" disabled autoComplete="new-password" maxLength={1024}/></label>
 <label className="row"><input type="checkbox" id="remember"/>Stay signed in on this device</label>
 <button className="primary">Sign in</button>
 <a id="sso" href="/v3/auth/oidc" hidden>Sign in with SSO</a>
@@ -42,42 +48,60 @@ export function Welcome({actions}:{actions:WorkspaceActions}){
 </main>
 )
 }
+export function Settings(){
+ const section=settingsPage.useValue()
+ const current=sessions.useValue().find(d=>d.current)
+ const profile=()=>settingsPage.set('profile')
+ useEffect(()=>{
+  if(!section)return
+  const close=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'&&!document.querySelector('dialog[open]')){
+    e.preventDefault()
+    settingsPage.set(section==='profile'?'':'profile')
+   }
+  }
+  window.addEventListener('keydown',close)
+  return ()=>window.removeEventListener('keydown',close)
+ },[section])
+ return <section id="sessions" hidden={!section} aria-label="Settings">
+  <nav aria-label="Settings sections">
+   <button className="backToNotes" aria-label="Back to notes" onClick={()=>settingsPage.set('')}><IconArrowLeft/>Back to notes</button>
+   <h2>Settings</h2>
+   <button aria-pressed={section==='profile'} onClick={profile}><IconUser/>Account</button>
+   <button id="notificationSettings" aria-pressed={section==='notifications'} onClick={()=>settingsPage.set('notifications')}><IconBell/>Notifications</button>
+   <button aria-pressed={section==='apps'} onClick={()=>settingsPage.set('apps')}><IconBrandOpenai/><span>Connected apps</span></button>
+   {current?.admin&&<button aria-pressed={section==='admin'} onClick={()=>settingsPage.set('admin')}><IconShield/>Administration</button>}
+  </nav>
+  <div className="settingsContent">
+   <div hidden={section!=='profile'}>
+    <h2>Account settings</h2>
+    <p id="signedInAs"></p>
+    <AvatarSettings/>
+    <div className="row sessionActions">
+     <button id="switchAccount" type="button">Switch account</button>
+     <button id="lock" hidden>Lock</button>
+    </div>
+    <section id="localSettings" hidden>
+     <p>Notes and reminders stay in this browser. Sign in on a Nodeira server for sync, ntfy notifications and MCP access.</p>
+     <button id="localCopy">Vault backup and recovery</button>
+    </section>
+    <div id="serverSettings">
+     <section><h3>Sessions</h3><Devices/></section>
+     <section><h3>Export everything</h3>
+      <p>Download your synced vaults, pages, plugin data, attachments and history in a private ZIP. Sync pending edits first.</p>
+      <button id="exportAccount" type="button"><IconDownload/>Export everything</button>
+     </section>
+    </div>
+    <p id="accountMessage" role="status"></p>
+   </div>
+   {section==='admin'&&current?.admin&&<Administration/>}
+   {section==='notifications'&&<Notifications inline back={profile}/>}
+   {section==='apps'&&<Apps inline/>}
+  </div>
+ </section>
+}
 export function Dialogs(){
  return <>
-<dialog id="sessions" className="integration" aria-labelledby="sessionHeading">
-<div className="row dialogTitle"><IconWorld/><h2 id="sessionHeading">Account settings</h2></div>
-<p id="signedInAs"></p>
-<AvatarSettings/>
-<div className="row sessionActions">
-<button id="switchAccount" type="button">Switch account</button>
-<button id="lock" hidden>Lock</button>
-</div>
-<section id="localSettings" hidden>
-<p>Notes and reminders stay in this browser. Sign in on a Nodeira server for sync, ntfy notifications and MCP access.</p>
-<button id="localCopy">Vault backup and recovery</button>
-</section>
-<h3>Integrations</h3>
-<AccountActions/>
-<section id="serverSettings">
-<h3>Export everything</h3>
-<p>Download your synced vaults, pages, plugin data, attachments and history in a private ZIP. Sync pending edits first.</p>
-<button id="exportAccount" type="button">Export everything</button>
-<h3>Connect a device</h3>
-<form id="authorizeDevice">
-<label>Code from Nodeira on your other device<input id="code" autoComplete="off" required maxLength={11} placeholder="ABCDE-FGHIJ"/></label>
-<p>Only enter a code you see on your own PC or phone. Approval gives that app access to all your synced notes.</p>
-<button className="primary">Approve device</button>
-</form>
-<p id="accountMessage" role="status"></p>
-<button id="showQR">Show Android pairing QR</button>
-<img id="phoneQR" width="220" height="220" alt="Private pairing code valid for ten minutes" hidden/>
-<h3>Sessions</h3>
-<Devices/>
-<h3>Server administration</h3>
-<p><a href="/backups" target="_blank" rel="noopener">Download database backup</a> · Requires the operator token and includes all accounts.</p>
-</section>
-<form method="dialog" className="row dialogActions"><button>Close</button></form>
-</dialog>
 <dialog id="direct" aria-labelledby="mdHeading">
 <div className="row"><h2 id="mdHeading">Local Markdown</h2><button id="mdClose">Back to vaults</button></div>
 <p>Open a .md or .markdown file up to 4 MiB. Drafts stay in this browser profile. Only importing a page adds text to your vault.</p>
