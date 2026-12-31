@@ -322,6 +322,9 @@ const {chromium}=require('playwright');
     peer.setDefaultTimeout(5000);
     await peer.goto(base);
     await peer.setInputFiles('#device',{name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({url:base,token:process.env.NODEIRA_SYNC_TOKEN}))});
+    // The fresh profile can start in a vault created by an earlier test.
+    await peer.click('#vault');
+    await peer.locator('.vaultMenu').getByText('Formatting',{exact:true}).click();
     await peer.waitForSelector('#customize .tabler-icon-rocket');
     await peer.click('#quickDestination');
     await peer.fill('#quickSearch','train');

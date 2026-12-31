@@ -68,7 +68,7 @@ async function exercise(browser) {
   const state = await sync();
   const note = state.changes.find(row => row.data.entry?.editor.title === "Field notes");
   assert.equal(note.data.entry.editor.blocks[0].content.map(run => run.text).join(""), "Morning journal");
-  await page.getByText("Pin",{exact:true}).click();
+  await page.locator("#pagePin").click();
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
   await page.context().setOffline(true);
   await fillFirst("Unsent browser draft");
@@ -88,10 +88,10 @@ async function exercise(browser) {
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
   const final = (await sync()).changes.find(row => row.id === note.id);
   assert.equal(final.data.entry.editor.blocks[0].content.map(run => run.text).join(""),"Unsent browser draft");
-  await page.getByText("Move to Trash").click();
+  await page.getByRole("button",{name:"Move to Trash",exact:true}).click();
   await page.getByText("Trash",{exact:true}).click();
   await page.locator("#tree a").filter({hasText:"Field notes"}).click();
-  await page.getByText("Restore",{exact:true}).click();
+  await page.getByRole("button",{name:"Restore",exact:true}).click();
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
   const synced = () => page.waitForFunction(() => document.querySelector("#status").textContent === "Synced");
   const action = async (label, name) => {
@@ -394,6 +394,7 @@ async function exercise(browser) {
   await page.unroute("**/v3/sync",mismatch);
   await synced();
   assert.ok((await sync()).changes.some(r => r.data.entry?.editor.blocks[0]?.content[0]?.text === "Offline cold start"));
+  if (!await page.locator("#views").isVisible()) await page.click("#toggle");
   await page.click("#account");
   await page.click("#lock");
   await page.waitForSelector("#welcome");
