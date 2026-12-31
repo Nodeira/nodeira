@@ -13,7 +13,7 @@ For optional PostgreSQL replication, follow the [personal sync quickstart](../ap
 
 The native pilot saves automatically, works offline and needs no account. It uses the Craft widget runtime, system fonts and eframe with Glow. A new profile starts with an empty Personal vault. Set `NODEIRA_DEMO=1` only for a disposable profile to seed sample data. Existing Electron data and earlier in-memory windows are separate.
 
-A paired desktop can use **Download backup** in the status bar to save the latest verified PostgreSQL archive with a separate [backup token](../api-go/ops/README.md#download-the-latest-verified-export). This includes all synced vaults and history, and excludes pending device edits. Save it to private storage.
+Administrators can sign in, choose **Account → Download database backup**, and confirm their current password to [download a server archive](../api-go/ops/README.md#download-a-database-backup). It contains all synced accounts and history. Save it to private storage.
 
 The status bar shows **Update available** when a successful sync advertises a newer stable desktop version. Hover for the installed version. Click to dismiss this release until the app restarts. Finish syncing before manually installing the verified Debian package.
 

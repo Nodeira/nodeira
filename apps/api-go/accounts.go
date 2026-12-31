@@ -38,7 +38,7 @@ func verifyPassword(password string, hash []byte) bool {
 }
 
 func manageAccount(ctx context.Context, db *pgxpool.Pool, args []string) error {
-	if len(args) < 2 {
+	if len(args) < 2 || (args[0] != "owner" && args[0] != "create" && args[0] != "reset" && args[0] != "link") {
 		return errors.New("accounts owner|create|reset USERNAME (password on stdin), or accounts link USERNAME ISSUER SUBJECT")
 	}
 	name := strings.ToLower(args[1])
@@ -67,6 +67,8 @@ func manageAccount(ctx context.Context, db *pgxpool.Pool, args []string) error {
 	return provisionAccount(ctx, db, name, args, hash)
 }
 
+var errAccountChange = errors.New("account operation failed, check username, identity or owner status")
+
 func provisionAccount(ctx context.Context, db *pgxpool.Pool, name string, args []string, hash []byte) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -74,26 +76,43 @@ func provisionAccount(ctx context.Context, db *pgxpool.Pool, name string, args [
 	}
 	defer tx.Rollback(ctx)
 	var id string
+	if args[0] == "setup" {
+		// Serialize first use across replicas and concurrent CLI account creation.
+		if _, err = tx.Exec(ctx, "LOCK TABLE nodeira_pilot.accounts IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		var available bool
+		if err = tx.QueryRow(ctx, setupEligible, ownerID).Scan(&available); err != nil {
+			return err
+		}
+		if !available {
+			return errSetupClosed
+		}
+	}
 	switch args[0] {
-	case "owner":
+	case "owner", "setup":
 		err = tx.QueryRow(ctx, `UPDATE nodeira_pilot.accounts SET username=$1,password_hash=$2 WHERE id=$3 AND username IS NULL RETURNING id::text`, name, hash, ownerID).Scan(&id)
 	case "create":
 		err = tx.QueryRow(ctx, `INSERT INTO nodeira_pilot.accounts(username,password_hash) VALUES($1,$2) RETURNING id::text`, name, hash).Scan(&id)
 		if err == nil {
 			_, err = tx.Exec(ctx, "INSERT INTO nodeira_pilot.feed(account_id) VALUES($1)", id)
 		}
-	case "reset":
-		err = tx.QueryRow(ctx, `UPDATE nodeira_pilot.accounts SET password_hash=$1 WHERE username=$2 RETURNING id::text`, hash, name).Scan(&id)
+	case "promote", "demote":
+		err = tx.QueryRow(ctx, "UPDATE nodeira_pilot.accounts SET administrator=$1 WHERE username=$2 AND id<>$3 AND administrator<>$1 RETURNING id::text", args[0] == "promote", name, ownerID).Scan(&id)
+	case "reset", "reset-other", "reset-member":
+		// Check the target's role in the UPDATE so simultaneous promotion cannot bypass it.
+		err = tx.QueryRow(ctx, `UPDATE nodeira_pilot.accounts SET password_hash=$1 WHERE username=$2
+ AND ($3 OR id<>$4) AND ($5 OR NOT administrator) RETURNING id::text`, hash, name, args[0] == "reset", ownerID, args[0] != "reset-member").Scan(&id)
 	case "link":
 		err = tx.QueryRow(ctx, `UPDATE nodeira_pilot.accounts SET issuer=$1,subject=$2 WHERE username=$3 RETURNING id::text`, args[2], args[3], name).Scan(&id)
 	default:
 		return errors.New("unknown account operation")
 	}
 	if err != nil {
-		return errors.New("account operation failed, check username, identity or owner status")
+		return errAccountChange
 	}
 	// A phone can be the first client. Seed only a completely empty account.
-	if args[0] == "create" || args[0] == "owner" {
+	if args[0] == "create" || args[0] == "owner" || args[0] == "setup" {
 		_, err = tx.Exec(ctx, `WITH seeded AS (
           UPDATE nodeira_pilot.feed SET cursor=1 WHERE account_id=$1 AND cursor=0
           RETURNING account_id, gen_random_uuid() AS vault)
@@ -104,7 +123,8 @@ func provisionAccount(ctx context.Context, db *pgxpool.Pool, name string, args [
 			return err
 		}
 	}
-	if args[0] == "reset" || args[0] == "link" {
+	switch args[0] {
+	case "reset", "reset-other", "reset-member", "link", "promote", "demote":
 		if _, err = tx.Exec(ctx, "UPDATE nodeira_pilot.connectors SET revoked=now() WHERE account_id=$1 AND revoked IS NULL", id); err != nil {
 			return err
 		}

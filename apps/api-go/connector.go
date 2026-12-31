@@ -52,6 +52,17 @@ func validAuthorization(q url.Values, origin string) bool {
 
 func (s server) connectorHTTP(w http.ResponseWriter, r *http.Request) bool {
 	o := s.auth.origin
+	if r.URL.Path == "/mcp" || r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/authorize" {
+		p, err := policy(r.Context(), s.db)
+		if err != nil {
+			databaseFailure(w, r, err)
+			return true
+		}
+		if !p.MCP {
+			w.WriteHeader(403)
+			return true
+		}
+	}
 	switch r.URL.Path {
 	case "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource":
 		replyJSON(w, object{"resource": o + "/mcp", "authorization_servers": []string{o}, "scopes_supported": []string{connectorScope}, "bearer_methods_supported": []string{"header"}})
@@ -197,6 +208,13 @@ func (s server) connections(r *http.Request) (any, error) {
 	case "deny":
 		out.Set("error", "access_denied")
 	case "approve":
+		p, err := policy(ctx, s.db)
+		if err != nil {
+			return nil, err
+		}
+		if !p.MCP {
+			return nil, invalid
+		}
 		if len(req.Vaults) == 0 || len(req.Vaults) > 100 {
 			return nil, invalid
 		}

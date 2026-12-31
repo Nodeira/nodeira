@@ -34,10 +34,12 @@ export const pages = store<{tabs:{id:string,label:string,canvas:boolean}[],selec
 export const vaultEditor = store<{owner:Vault,save:(name:string,icon:string)=>void,history?:Action}|null>(null)
 export const explorerOpen = store(true)
 export const inspectorOpen = store(false)
-export const sessions = store<{id:string,name:string,username?:string,seen?:string,current:boolean,revoke:Action}[]>([])
+export const sessions = store<{id:string,name:string,username?:string,admin?:boolean,seen?:string,current:boolean,revoke:Action}[]>([])
 
 export type QuickItem = {
   id:string, title:string, body:string, search:string, url:string, pinned:boolean, conflict:boolean,
   document:object, edit:(root:HTMLElement)=>()=>void, open:Action, pin:Action, trash:Action
 }
 export const quickNotes=store<{visible:boolean,items:QuickItem[]}>({visible:false,items:[]})
+
+export const settingsPage=store('')

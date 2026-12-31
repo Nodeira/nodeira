@@ -42,13 +42,15 @@ db["volumes"] = [{
 stack["volumes"] = {"download-scratch": {}}
 sync["volumes"] = ["download-scratch:/tmp"]
 env = sync["environment"]
-del env["NODEIRA_EXPORT_ROOT"],env["NODEIRA_EXPORT_DB"]
-env["NODEIRA_ON_DEMAND_BACKUP"] = "1"
+
+# Caddy defaults to device authentication and a probes-only loopback listener.
+for key in ("NODEIRA_INDIVIDUAL_DEVICES", "NODEIRA_SYNC_TOKEN", "NODEIRA_LOCAL_ADDR"):
+    del env[key]
 for key in ("NODEIRA_TLS_CA", "NODEIRA_TLS_CERT", "NODEIRA_TLS_KEY", "NODEIRA_LISTEN_TLS"):
     del env[key]
 env["NODEIRA_DATABASE_URL"] = "postgres://nodeira_app:${NODEIRA_APP_PASSWORD:?}@db:5432/${NODEIRA_DATABASE_NAME:-nodeira}?sslmode=disable"
 env["NODEIRA_PUBLIC_HOST"] = "${NODEIRA_PUBLIC_HOST:?Set the public DNS name}"
-for key in ("NODEIRA_NTFY_ORIGIN","NODEIRA_NTFY_KEY","NODEIRA_BOOTSTRAP_USER", "NODEIRA_BOOTSTRAP_PASSWORD", "NODEIRA_OIDC_ISSUER", "NODEIRA_OIDC_CLIENT_ID", "NODEIRA_OIDC_CLIENT_SECRET"):
+for key in ("NODEIRA_NTFY_ORIGIN","NODEIRA_NTFY_KEY","NODEIRA_SETUP_TOKEN", "NODEIRA_OIDC_ISSUER", "NODEIRA_OIDC_CLIENT_ID", "NODEIRA_OIDC_CLIENT_SECRET"):
     env[key] = "${" + key + ":-}"
 sync["labels"] = {"caddy": env["NODEIRA_PUBLIC_HOST"], "caddy.reverse_proxy": "{{upstreams 3001}}"}
 print(json.dumps(stack, indent=2))

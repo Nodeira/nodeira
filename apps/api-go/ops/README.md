@@ -64,13 +64,13 @@ Run `bash ops/test-disaster.sh` from `apps/api-go` with Docker, Python, Go and c
 
 ## Vigara backups and downloads
 
-On `derajnet-docker`, use the [Caddy deployment](deploy.md#public-https-with-caddy) or the [private listener stack](../compose.vigara.yaml) with the backup service included. Supply a fresh 32-byte hex `NODEIRA_DOWNLOAD_TOKEN` in Vigara's encrypted environment. Keep it separate from sync, database and individual device credentials. No additional repository or host timer is needed.
+On `derajnet-docker`, use the [Caddy deployment](deploy.md#public-https-with-caddy) or the [private listener stack](../compose.vigara.yaml) with the backup service included.
 
 Vigara controls backup scheduling, encryption, retention and off-host recovery for `/mnt/data/`. Confirm **the correct device** in the Vigara backup policy. Check the last successful report, then restore an actual file from that host before depending on it. Policy on another host with the same path does not establish coverage.
 
 ### Public Caddy deployment
 
-Only PostgreSQL and the Go service run. The live database stays under `/mnt/data/nodeira-native/db`. With `NODEIRA_ON_DEMAND_BACKUP=1`, an authorized download runs pg_dump against the live database and packages the Nodeira schema and its checksum. Temporary files use the service’s scratch volume. No restore database starts. Old files under `exports` stop refreshing. Keep fresh downloads in protected storage and verify that any host-level snapshots are PostgreSQL-consistent before relying on them for recovery.
+Only PostgreSQL and the Go service run. The live database stays under `/mnt/data/nodeira-native/db`. An authorized download runs pg_dump against the live database and packages the Nodeira schema and its checksum. Temporary files use the service’s scratch volume. No restore database starts. Old files under `exports` stop refreshing. Keep fresh downloads in protected storage and verify that any host-level snapshots are PostgreSQL-consistent before relying on them for recovery.
 
 Use **Account → Export everything** for an individual account ZIP on web, desktop or Android. Sync all devices first. This download excludes credentials and local-only data.
 
@@ -84,17 +84,17 @@ For an immediate refresh run `/bin/sh /backup.sh` in the backup container and wa
 
 ### Download a database backup
 
-The archive contains all vaults, files, revision history and device records on the server. **It is unencrypted.** Use private storage. Downloads require the separate backup token.
+Full backups include every account, credential verifier, attachment and note. Store the unencrypted TAR privately. The account server requires an owner or administrator session and the current password on each request. Private device-only stacks keep their scheduled archives on disk.
 
-- On the web open **Account → Download database backup** or visit `/backups` on the trusted private HTTPS server. Enter the backup token and choose **Download backup**.
-- On a paired Rust desktop choose **Download backup** in the status bar. Enter the same token and choose an unused filename. Leave the app running until the download completes.
-- From this directory use the command below. The tool uses the server URL and private CA in your trusted desktop device JSON, prompts for the backup token and checks the archive before publishing the download. It refuses to overwrite an existing file.
+- Web users can open **Settings → Administration → Download database backup**.
+- On Rust desktop, sign in as an administrator, open **Account → Download database backup**, confirm your password and choose an unused filename.
+- The CLI signs in temporarily to the account server, verifies the returned archive and signs out. It needs native password sign-in enabled. Use your own HTTPS hostname and username.
 
 ```sh
-python3 download.py "$DEVICE_FILE" ./nodeira-backup.tar
+python3 download.py https://notes.example.org alex ./nodeira-backup.tar
 ```
 
-The API also supports `GET /v3/backup` with the backup bearer credential. Do not put credentials in URLs. For a historical snapshot, retrieve the completed tar file from Vigara instead. Stop writers before planning a recovery.
+The authenticated endpoint is `POST /v3/backup`. The password goes in the JSON body. Keep it out of URLs and command arguments.
 
 ### Verify and restore
 

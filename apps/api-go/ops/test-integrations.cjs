@@ -19,7 +19,7 @@ const url=process.argv[2]
   await page.fill("#title","Choose a sofa")
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="Synced")
   await page.click("#tools [title='Remind me']")
-  const dialog=page.locator("dialog.integration:not(#sessions)")
+  const dialog=page.locator("dialog.integration,.inlineSettings")
   await dialog.getByText("Tomorrow",{exact:true}).click()
   await dialog.getByText("Save",{exact:true}).click()
   await dialog.locator(".reminderLine").waitFor()

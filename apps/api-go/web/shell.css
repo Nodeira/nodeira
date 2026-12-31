@@ -518,3 +518,49 @@ dialog.integration .reminderLine button.noteLink{font-weight:600;background:none
 #tabs>div[data-drop]{position:relative}
 #tabs>div[data-drop]::before{content:"";position:absolute;inset:4px auto 4px 0;width:3px;border-radius:3px;background:var(--teal);pointer-events:none}
 #tabs>div[data-drop=after]::before{left:auto;right:0}
+
+/* Account and administration share the workspace rail and keep the editor mounted. */
+#nodeira:has(#sessions:not([hidden]))>header,
+#workspace:has(#sessions:not([hidden]))>:not(#sessions):not(#views){display:none!important}
+#workspace:has(#sessions:not([hidden])) #views{display:flex}
+#workspace #sessions{display:grid;grid-template-columns:clamp(202px,19vw,272px) minmax(0,1fr);flex:1;min-width:0;min-height:0;max-height:none;width:auto;overflow:hidden;background:var(--bg)}
+#sessions nav{display:flex;flex-direction:column;padding:18px 12px;gap:6px;background:var(--nav);border-right:1px solid var(--line);overflow:auto}
+#sessions nav h2{font-size:18px;margin:18px 10px 8px}
+#sessions button{border:1px solid #414e5c;background:var(--surface);color:var(--ink);padding:9px 14px;min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:550}
+#sessions nav button{justify-content:flex-start;padding:10px}
+#sessions button:hover{background:var(--hover);border-color:var(--muted)}
+#sessions button[aria-pressed=true]{background:var(--select);color:var(--teal);border-color:var(--teal)}
+#sessions button.primary{background:var(--teal);border-color:transparent;color:#0d2724}
+#sessions .settingsContent{padding:clamp(18px,3vw,48px);min-width:0;overflow:auto;overscroll-behavior:contain}
+#sessions h2,#sessions h3{display:flex;align-items:center;gap:10px;margin:0 0 16px}
+#sessions h2{font-size:24px;letter-spacing:-.03em}
+#sessions h3{font-size:17px}
+#sessions h3 svg,#sessions h2 svg{color:var(--teal)}
+.settingsContent section{border-top:1px solid var(--line);margin-top:24px;padding:22px 0 0}
+#sessions p{color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
+#sessions .row{flex-wrap:wrap}
+#sessions #devices .row,#sessions .adminUser{padding:10px 0;border-bottom:1px solid var(--line);gap:12px;display:flex;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}
+#sessions .adminUser:last-of-type{margin-bottom:14px}
+#sessions .adminUser span{color:var(--muted)}
+#sessions #devices button,#sessions .adminUser .row{margin-left:auto}
+#sessions .dialogActions{justify-content:flex-end}
+#sessions fieldset{border:none;padding:0;margin:0;min-width:0}
+#sessions label{display:block;font-weight:550;margin:14px 0}
+#sessions input:not([type=checkbox]),#sessions select{display:block;margin-top:6px;width:min(100%,580px);padding:10px}
+#sessions label:has(>input[type=checkbox]){display:flex;align-items:center;flex-wrap:nowrap;gap:10px}
+#sessions input[type=checkbox]{width:17px;height:17px;flex:none;margin:0;accent-color:var(--teal)}
+.healthGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.healthGrid>div{padding:16px;background:var(--nav)}
+.healthGrid dt{font-size:13px;color:var(--muted)}
+.healthGrid dd{margin:6px 0 0;font-weight:600}
+.confirmAdmin{margin-top:16px;padding:18px;background:var(--nav);border:1px solid var(--line);border-radius:10px}
+#sessions .adminFeedback:not(:empty){position:sticky;top:0;z-index:2;background:var(--surface);color:var(--ink);border-left:3px solid var(--teal);padding:12px}
+@media(max-width:760px){
+ #workspace #sessions{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ #sessions nav{flex-direction:row;overflow-x:auto;border-bottom:1px solid var(--line);padding:8px}
+ #sessions nav button{flex-shrink:0}
+ #sessions nav h2{display:none}
+ #sessions .adminUser .row{margin-left:0}
+ #workspace:has(#sessions:not([hidden])){overflow:hidden}
+}
+@media(max-width:960px){.healthGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.healthGrid dd{overflow-wrap:anywhere}}

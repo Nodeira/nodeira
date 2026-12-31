@@ -20,20 +20,7 @@ async function exercise(browser) {
   page.on("pageerror", e => { console.error(e.message); errors.push(e.message); });
   page.on("response", res => { if (res.status() >= 400) console.log(res.status(), new URL(res.url()).pathname); });
   page.setDefaultTimeout(10000);
-  await page.goto(base + "/backups");
-  if (process.env.NODEIRA_WEB_SHOTS) await page.screenshot({path:process.env.NODEIRA_WEB_SHOTS+"/backups.png"});
-  await page.fill("#token", token);
-  await page.click("button");
-  await page.waitForSelector("[role=alert]");
-  await page.fill("#token", process.env.NODEIRA_DOWNLOAD_TOKEN);
-  const download = page.waitForEvent("download");
-  await page.click("button");
-  const saved = await download;
-  assert.equal(saved.suggestedFilename(), "nodeira-backup.tar");
-  assert.equal(await page.inputValue("#token"), "");
-  await saved.saveAs(directory + "/browser.tar");
-  execFileSync("python3", ["ops/unpack.py",directory+"/browser.tar",directory+"/browser"]);
-  assert.ok(fs.statSync(directory + "/browser/sync.dump").size > 0);
+  assert.equal((await page.goto(base+"/backups")).status(),404);
   await page.goto(base);
   await page.getByText(/Offline ready/).waitFor();
   async function login() {
@@ -604,7 +591,7 @@ async function exercise(browser) {
   fs.mkdirSync(unpacked);
   execFileSync("tar",["-xf",archive,"-C",unpacked]);
   const env = {...process.env,NODEIRA_PROFILE:path.resolve(directory,"offline-rust")};
-  for (const key of ["NODEIRA_SYNC_TOKEN","NODEIRA_DEVICE_FILE","NODEIRA_DOWNLOAD_TOKEN"]) delete env[key];
+  for (const key of ["NODEIRA_SYNC_TOKEN","NODEIRA_DEVICE_FILE"]) delete env[key];
   const runDesktop = (command,dir) => execFileSync("cargo",["run","--offline","--locked","-q","-p","nodeira-desktop","--",command,dir],
     {cwd:"../desktop-rs",encoding:"utf8",env}).trim();
   assert.match(runDesktop("--restore-vault",unpacked),/Restored \d+ pages/);

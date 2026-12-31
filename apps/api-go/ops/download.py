@@ -16,24 +16,26 @@ from urllib.parse import urlsplit
 from unpack import verify
 
 
-def download(device, destination, token):
-    profile = json.loads(device.read_text())
-    url = urlsplit(profile["url"])
+def download(origin, username, destination, password):
+    url = urlsplit(origin)
     if (url.scheme != "https" or not url.hostname or url.path not in ("", "/")
             or url.username is not None or url.query or url.fragment):
         raise ValueError("Expected the HTTPS server URL")
     if destination.exists() or destination.is_symlink():
         raise ValueError("Choose an unused output filename")
-    if not 32 <= len(token) <= 256 or token == profile.get("token"):
-        raise ValueError("Enter the separate backup download token")
-    if "ca" in profile:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_verify_locations(cadata=profile["ca"])
-    else:
-        context = ssl.create_default_context()
-    connection = http.client.HTTPSConnection(url.hostname, url.port, context=context, timeout=90)
+    if not password:
+        raise ValueError("Enter your administrator password")
+    connection = http.client.HTTPSConnection(url.hostname, url.port, context=ssl.create_default_context(), timeout=90)
+    headers = {"Content-Type": "application/json"}
     try:
-        connection.request("GET", "/v3/backup", headers={"Authorization": "Bearer " + token})
+        connection.request("POST", "/v3/auth/native", json.dumps({
+            "device": "Desktop", "username": username, "password": password
+        }), headers)
+        login = connection.getresponse()
+        if login.status != 200:
+            raise ValueError("Account sign-in failed")
+        headers["Authorization"] = "Bearer " + json.loads(login.read())["token"]
+        connection.request("POST", "/v3/backup", json.dumps({"password": password}), headers)
         response = connection.getresponse()
         if response.status != 200:
             raise ValueError(f"Backup download failed (HTTP {response.status})")
@@ -48,17 +50,27 @@ def download(device, destination, token):
             os.link(output.name, destination)
     finally:
         connection.close()
+        if "Authorization" in headers:
+            try:
+                connection.request("POST", "/v3/auth/logout", "{}", headers)
+                if connection.getresponse().status != 204:
+                    raise ValueError("Check the Desktop session in Account settings")
+            except (OSError, http.client.HTTPException, ValueError):
+                print("Could not sign out. Revoke this Desktop session in Account settings.", file=sys.stderr)
+            finally:
+                connection.close()
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("device", type=Path, help="trusted desktop device JSON with optional private CA")
+    parser.add_argument("origin", help="trusted HTTPS Nodeira server")
+    parser.add_argument("username", help="administrator username")
     parser.add_argument("output", type=Path, help="new archive path on private storage")
     args = parser.parse_args()
     try:
-        secret = getpass.getpass("Backup download token: ") if sys.stdin.isatty() else sys.stdin.readline().strip()
-        download(args.device, args.output, secret)
+        secret = getpass.getpass("Current password: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
+        download(args.origin, args.username, args.output, secret)
         print("Verified", args.output)
     except (ValueError, KeyError, OSError, http.client.HTTPException, tarfile.TarError) as error:
         parser.error(str(error))

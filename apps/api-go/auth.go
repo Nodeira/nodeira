@@ -22,13 +22,14 @@ type authorization struct {
 	deadline               time.Time
 }
 type authService struct {
-	origin    string
-	oidc      *singleSignOn
-	passwords chan struct{}
-	mu        sync.Mutex
-	requests  map[string]*authorization
-	attempts  map[string]int
-	reset     time.Time
+	origin      string
+	setupDigest []byte
+	oidc        *singleSignOn
+	passwords   chan struct{}
+	mu          sync.Mutex
+	requests    map[string]*authorization
+	attempts    map[string]int
+	reset       time.Time
 }
 
 func configureAuth(ctx context.Context, origin string) (*authService, error) {
@@ -36,7 +37,11 @@ func configureAuth(ctx context.Context, origin string) (*authService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &authService{origin: origin, oidc: oidc, passwords: make(chan struct{}, 2), requests: map[string]*authorization{}}, nil
+	setup, err := configuredSetup()
+	if err != nil {
+		return nil, err
+	}
+	return &authService{setupDigest: setup, origin: origin, oidc: oidc, passwords: make(chan struct{}, 2), requests: map[string]*authorization{}}, nil
 }
 
 // Bound both the memory cost of Argon2 and the number of attempts per minute.
@@ -57,9 +62,11 @@ func (a *authService) allow(name string) bool {
 }
 
 type authRequest struct {
-	Avatar                                       *[]byte
-	Username, Password, Code, Secret, Device, ID string
-	Remember                                     bool
+	Action, NewPassword                                      string
+	Policy                                                   *serverPolicy
+	Avatar                                                   *[]byte
+	SetupToken, Username, Password, Code, Secret, Device, ID string
+	Remember                                                 bool
 }
 
 func (a *authService) read(w http.ResponseWriter, r *http.Request) (authRequest, bool) {
@@ -86,7 +93,14 @@ func replyJSON(w http.ResponseWriter, v any) {
 func (a *authService) public(db *pgxpool.Pool, w http.ResponseWriter, r *http.Request) bool {
 	switch r.URL.Path {
 	case "/v3/auth/options":
-		replyJSON(w, map[string]bool{"oidc": a.oidc != nil})
+		enabled, err := a.setupAvailable(r.Context(), db)
+		if err != nil {
+			databaseFailure(w, r, err)
+			return true
+		}
+		replyJSON(w, map[string]bool{"oidc": a.oidc != nil, "setup": enabled})
+	case "/v3/auth/setup":
+		a.setup(db, w, r)
 	case "/v3/auth/oidc", "/v3/auth/callback":
 		if a.oidc == nil {
 			w.WriteHeader(404)
@@ -117,6 +131,17 @@ func (a *authService) login(db *pgxpool.Pool, w http.ResponseWriter, r *http.Req
 	if native && (r.Header.Get("Origin") != "" || (req.Device != "Desktop" && req.Device != "Android")) {
 		w.WriteHeader(400)
 		return
+	}
+	if native {
+		p, err := policy(r.Context(), db)
+		if err != nil {
+			databaseFailure(w, r, err)
+			return
+		}
+		if !p.NativeLogin {
+			w.WriteHeader(403)
+			return
+		}
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Username))
 	if !accountName.MatchString(name) || len(req.Password) > 1024 {
@@ -253,12 +278,13 @@ func (a *authService) poll(db *pgxpool.Pool, w http.ResponseWriter, r *http.Requ
 func (s server) privateAuth(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v3/auth/profile" && r.Method == "GET" && s.user.Kind == "native" {
 		var username string
+		var admin bool
 		var avatar []byte
-		if err := s.db.QueryRow(r.Context(), "SELECT coalesce(username,''), avatar FROM nodeira_pilot.accounts WHERE id=$1", s.user.Account).Scan(&username, &avatar); err != nil {
+		if err := s.db.QueryRow(r.Context(), "SELECT coalesce(username,''), administrator,avatar FROM nodeira_pilot.accounts WHERE id=$1", s.user.Account).Scan(&username, &admin, &avatar); err != nil {
 			databaseFailure(w, r, err)
 			return
 		}
-		replyJSON(w, object{"username": username, "avatar": avatar})
+		replyJSON(w, object{"username": username, "admin": admin, "avatar": avatar})
 		return
 	}
 	req, ok := s.auth.read(w, r)
@@ -325,7 +351,7 @@ func (s server) privateAuth(w http.ResponseWriter, r *http.Request) {
 		replyJSON(w, object{"avatar": photo})
 	case "/v3/auth/sessions":
 		rows, err := s.db.Query(ctx, `SELECT id::text,label,id=$2,last_seen_at,valid_until,
- (SELECT username FROM nodeira_pilot.accounts WHERE id=$1), CASE WHEN id=$2 THEN (SELECT avatar FROM nodeira_pilot.accounts WHERE id=$1) END FROM nodeira_pilot.devices
+ (SELECT username FROM nodeira_pilot.accounts WHERE id=$1),(SELECT administrator FROM nodeira_pilot.accounts WHERE id=$1), CASE WHEN id=$2 THEN (SELECT avatar FROM nodeira_pilot.accounts WHERE id=$1) END FROM nodeira_pilot.devices
  WHERE account_id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) AND (valid_until IS NULL OR valid_until>now()) ORDER BY created_at DESC`, u.Account, u.ID)
 		if err != nil {
 			databaseFailure(w, r, err)
@@ -335,14 +361,14 @@ func (s server) privateAuth(w http.ResponseWriter, r *http.Request) {
 		var list []map[string]any
 		for rows.Next() {
 			var id, name, username string
-			var current bool
+			var current, admin bool
 			var avatar []byte
 			var seen, until *time.Time
-			if err = rows.Scan(&id, &name, &current, &seen, &until, &username, &avatar); err != nil {
+			if err = rows.Scan(&id, &name, &current, &seen, &until, &username, &admin, &avatar); err != nil {
 				databaseFailure(w, r, err)
 				return
 			}
-			list = append(list, map[string]any{"id": id, "name": name, "username": username, "avatar": avatar, "current": current, "seen": seen, "until": until})
+			list = append(list, map[string]any{"id": id, "name": name, "username": username, "admin": admin, "avatar": avatar, "current": current, "seen": seen, "until": until})
 		}
 		if rows.Err() != nil {
 			databaseFailure(w, r, rows.Err())

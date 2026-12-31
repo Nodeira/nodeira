@@ -12,7 +12,7 @@ export NODEIRA_DESKTOP_RELEASE=0.10.0 NODEIRA_ANDROID_RELEASE=314
 export NODEIRA_IMAGE="nodeira-sync:$project"
 export POSTGRES_PASSWORD="$(openssl rand -hex 32)" NODEIRA_APP_PASSWORD="$(openssl rand -hex 32)" NODEIRA_SYNC_TOKEN="$(openssl rand -hex 32)"
 export NODEIRA_LISTEN_TLS=100.97.88.55:8443 NODEIRA_DB_PORT=${NODEIRA_TEST_DB_PORT:-37462} NODEIRA_LOCAL_PORT=${NODEIRA_TEST_LOCAL_PORT:-37461}
-export NODEIRA_DOWNLOAD_TOKEN="$(openssl rand -hex 32)" NODEIRA_EXPORT_DIRECTORY="$temp/exports"
+export NODEIRA_EXPORT_DIRECTORY="$temp/exports"
 cat > "$temp/local.yaml" <<'YAML'
 services:
   sync:
@@ -86,14 +86,12 @@ stack exec -T backup mv /output/exports/held.tar /output/exports/nodeira.tar
 stack exec -T backup touch /output/exports/nodeira.tar
 stack exec -T backup sh -ec "$probe"
 echo "Stale, missing and empty export detection passed"
-download() {
-    printf "Authorization: Bearer %s\n" "$1" | curl -sS -H @- -o "$2" -w '%{http_code}' "http://127.0.0.1:$NODEIRA_LOCAL_PORT/v3/backup"
-}
-test "$(download "$NODEIRA_SYNC_TOKEN" "$temp/denied")" = 401
-test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/first.tar")" = 200
+# Private stacks leave the archive on disk. Only account servers offer downloads.
+test "$(curl -sS -H @- -o /dev/null -w '%{http_code}' "http://127.0.0.1:$NODEIRA_LOCAL_PORT/v3/backup" <<< "Authorization: Bearer $NODEIRA_SYNC_TOKEN")" = 404
+stack exec -T backup cat /output/exports/nodeira.tar > "$temp/first.tar"
 if stack exec -T -e PGPASSWORD=wrong backup /bin/sh /backup.sh > "$temp/failed" 2>&1; then exit 1; fi
 grep -q "password authentication failed" "$temp/failed"
-test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/again.tar")" = 200
+stack exec -T backup cat /output/exports/nodeira.tar > "$temp/again.tar"
 cmp "$temp/first.tar" "$temp/again.tar"
 curl -fsS "http://127.0.0.1:$NODEIRA_LOCAL_PORT/readyz"
 stack run --rm --no-deps identity
@@ -138,7 +136,7 @@ for i in {1..40}; do
     sleep .1
 done
 stack exec -T backup grep -q 'Waiting for the current export' /tmp/refresh.log
-test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/queued.tar")" = 200
+stack exec -T backup cat /output/exports/nodeira.tar > "$temp/queued.tar"
 cmp "$temp/first.tar" "$temp/queued.tar"
 devices revoke "$id"
 devices list > "$temp/after-revocation"
@@ -147,7 +145,7 @@ stack exec -T backup touch -t 200001010000 /tmp/verified
 stack exec -T backup touch /tmp/release-export
 wait "$writer"
 stack exec -T backup sh -ec "$probe"
-test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/second.tar")" = 200
+stack exec -T backup cat /output/exports/nodeira.tar > "$temp/second.tar"
 python3 ops/unpack.py "$temp/second.tar" "$temp/verified"
 stack exec -T db createdb -U postgres -O nodeira_app recovered
 stack exec -T db pg_restore -U postgres -d recovered --role nodeira_app --no-owner --no-privileges --single-transaction < "$temp/verified/sync.dump"
@@ -163,14 +161,9 @@ for source in recovered nodeira; do
     stack up -d --wait --wait-timeout 130 sync backup
     test "$(stack exec -T backup printenv SOURCE_DB)" = "$source"
     archive="/output/exports/$source.tar"
-    test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/$source.tar")" = 200
-    stack exec -T backup cat "$archive" | cmp - "$temp/$source.tar"
+    stack exec -T backup cat "$archive" > "$temp/$source.tar"
     python3 ops/unpack.py "$temp/$source.tar" "$temp/check-$source"
-    # A download must never fall back to the other database's archive.
-    stack exec -T backup mv "$archive" "$archive.held"
-    test "$(download "$NODEIRA_DOWNLOAD_TOKEN" "$temp/unavailable")" = 503
-    stack exec -T backup mv "$archive.held" "$archive"
-    echo "Active $source archive download and fallback rejection passed"
+    echo "Active $source archive verified"
     test "$(stack exec -T db psql -U postgres -d "$source" -XAt -c 'SELECT server_id FROM nodeira_pilot.feed')" = "$original"
     devices list > "$temp/after-switch"
     grep -q '"status":"revoked"' "$temp/after-switch"
@@ -214,9 +207,6 @@ assert json.loads((root / "laptop.json").read_text())["ca"] == json.loads((root 
 PY
 if [[ ${NODEIRA_TEST_WEB:-} == 1 ]]; then
     node --test ops/test-merge.mjs ops/test-files.mjs ops/test-portable.mjs ops/test-plugins.mjs ops/test-block-model.mjs ops/test-direct.mjs
-    (cd ../desktop-rs && cargo test --locked --offline -p nodeira-desktop \
-        sync::download::tests::download_real_export -- --ignored --exact) | tee "$temp/desktop-download"
-    grep -q "1 passed" "$temp/desktop-download"
     node ops/test-browser.cjs "$temp"
     node ops/test-plugins.cjs "$temp"
     node ops/test-editor.cjs

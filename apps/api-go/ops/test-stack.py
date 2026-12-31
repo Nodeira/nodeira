@@ -12,7 +12,7 @@ class StackTest(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "NODEIRA_LISTEN_TLS": "100.97.88.55:8443",
                "NODEIRA_IMAGE": "example.invalid/nodeira@sha256:" + "1" * 64,
                "POSTGRES_PASSWORD": "1" * 64, "NODEIRA_APP_PASSWORD": "2" * 64,
-               "NODEIRA_SYNC_TOKEN": "3" * 64, "NODEIRA_DOWNLOAD_TOKEN": "4" * 64}
+               "NODEIRA_SYNC_TOKEN": "3" * 64}
         env.update(overrides)
         if omit:
             del env[omit]
@@ -32,7 +32,7 @@ class StackTest(unittest.TestCase):
 
     def test_required_inputs(self):
         for key in ("POSTGRES_PASSWORD", "NODEIRA_APP_PASSWORD", "NODEIRA_SYNC_TOKEN",
-                    "NODEIRA_DOWNLOAD_TOKEN", "NODEIRA_LISTEN_TLS", "NODEIRA_IMAGE"):
+                    "NODEIRA_LISTEN_TLS", "NODEIRA_IMAGE"):
             with self.subTest(omit=key):
                 self.render(omit=key)
 
@@ -46,9 +46,6 @@ class StackTest(unittest.TestCase):
         self.assertEqual(env["NODEIRA_LISTEN_TLS"], "100.97.88.55:8443")
         self.assertEqual(env["NODEIRA_LISTEN_TLS"], services["identity"]["environment"]["NODEIRA_LISTEN_TLS"])
         self.assertEqual(sync["image"], services["identity"]["image"])
-        self.assertEqual(env["NODEIRA_EXPORT_ROOT"], "/output/exports")
-        self.assertEqual(env["NODEIRA_EXPORT_DB"], "nodeira")
-        self.assertEqual(env["NODEIRA_DOWNLOAD_TOKEN"], "4" * 64)
         self.assertEqual(env["NODEIRA_SYNC_TOKEN"], "3" * 64)
         port, = services["db"]["ports"]
         self.assertEqual((port["host_ip"], str(port["published"]), port["target"]), ("127.0.0.1", "27452", 5432))
@@ -56,12 +53,12 @@ class StackTest(unittest.TestCase):
         for name, service in services.items():
             if name != "db":
                 self.assertFalse(service.get("ports"))
-            if name != "sync":
-                self.assertNotIn("NODEIRA_DOWNLOAD_TOKEN", service.get("environment", {}))
+            if name == "sync":
+                self.assertNotIn("/output", [v["target"] for v in service["volumes"]])
             for mount in service.get("volumes", []):
                 if mount["type"] == "bind":
                     self.assertEqual(mount["source"], "/mnt/data/nodeira-native")
-        for name in ("backup", "export-directory", "sync"):
+        for name in ("backup", "export-directory"):
             mount, = [item for item in services[name]["volumes"] if item["target"] == "/output"]
             self.assertEqual(mount["type"], "bind")
             self.assertEqual(mount.get("read_only", False), name == "sync")
@@ -70,7 +67,6 @@ class StackTest(unittest.TestCase):
         services = self.render(NODEIRA_DATABASE_NAME="recovered")
         env = services["sync"]["environment"]
         self.assertIn("/recovered?", env["NODEIRA_DATABASE_URL"])
-        self.assertEqual(env["NODEIRA_EXPORT_DB"], "recovered")
         self.assertEqual(services["backup"]["environment"]["SOURCE_DB"], "recovered")
 
 

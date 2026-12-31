@@ -41,3 +41,32 @@ export async function seed(book:{restore:(batch:unknown)=>Promise<void>},plugins
  localStorage.setItem('local/active',home)
  localStorage.setItem('local/'+home,JSON.stringify({tabs:[plan,notes,journal].map(n=>n.entry.editor.id),selected:plan.entry.editor.id,folded:[ideas]}))
 }
+
+// In-memory only. Never send credentials or publish notifications from the design site.
+export function demoServer(){
+ const users=[
+  {username:'Alex',owner:true,admin:true,current:true},
+  {username:'Riley',owner:false,admin:true,current:false},
+  {username:'Sam',owner:false,admin:false,current:false}
+ ]
+ let policy={origin:'https://ntfy.example.org',mcp:true,nativeLogin:true}
+ let settings={topic:'daily-reminders',enabled:false,priority:3,title:true,preview:false}
+ return async (path:string,body?:Record<string,unknown>)=>{
+  if(path==='notifications'){
+   if(body)settings={topic:String(body.topic),enabled:!!body.enabled,priority:Number(body.priority),title:!!body.title,preview:!!body.preview}
+   return Response.json({settings:{...settings,origin:policy.origin},tokenSupported:false})
+  }
+  if(body&&body.password!=='demo')return new Response(null,{status:403})
+  if(path==='backup')return new Response(null,{status:501})
+  if(body){
+   const user=users.find(u=>u.username===body.username)
+   if(body.action==='create'){
+    if(user)return new Response(null,{status:409})
+    users.push({username:String(body.username),owner:false,admin:false,current:false})
+   }
+   if(user&&!user.owner&&['promote','demote'].includes(String(body.action)))user.admin=body.action==='promote'
+   if(body.action==='settings')policy=body.policy as typeof policy
+  }
+  return Response.json({users,owner:true,policy,bytes:158223847,schema:8,version:'0.11.1',desktop:'0.11.1',android:'19',oidc:false,tokenStorage:false,demo:true})
+ }
+}

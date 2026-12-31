@@ -58,9 +58,13 @@ func ntfyCipher() (cipher.AEAD, error) {
 func (s server) notifications(r *http.Request) (any, error) {
 	a := s.user.Account
 	ctx := r.Context()
-	n := notificationSettings{Origin: ntfyOrigin(), Priority: 3}
+	config, err := policy(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	n := notificationSettings{Origin: config.Origin, Priority: 3}
 	var secret []byte
-	err := s.db.QueryRow(ctx, "SELECT enabled,topic,priority,show_title,preview,secret FROM nodeira_pilot.notifications WHERE account_id=$1 AND origin=$2", a, n.Origin).Scan(&n.Enabled, &n.Topic, &n.Priority, &n.Title, &n.Preview, &secret)
+	err = s.db.QueryRow(ctx, "SELECT enabled,topic,priority,show_title,preview,secret FROM nodeira_pilot.notifications WHERE account_id=$1 AND origin=$2", a, n.Origin).Scan(&n.Enabled, &n.Topic, &n.Priority, &n.Title, &n.Preview, &secret)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
@@ -99,7 +103,7 @@ func (s server) notifications(r *http.Request) (any, error) {
 
 // Never follow redirects with note content or credentials. Only an operator can choose the destination.
 func sendNtfy(ctx context.Context, transport http.RoundTripper, n notificationSettings, secret []byte, account, label, body, link string) int {
-	if n.Origin == "" || n.Origin != ntfyOrigin() {
+	if n.Origin == "" {
 		return 0
 	}
 	if !n.Title {
@@ -153,9 +157,7 @@ func scheduler(ctx context.Context, db *pgxpool.Pool) {
 				slog.Error("integration cleanup failed")
 			}
 		case <-tick.C:
-			if ntfyOrigin() == "" {
-				continue
-			}
+
 			for i := 0; i < 32; i++ {
 				err := dispatch(ctx, db, http.DefaultTransport)
 				if err != nil {
@@ -174,6 +176,13 @@ func scheduler(ctx context.Context, db *pgxpool.Pool) {
 func dispatch(ctx context.Context, db *pgxpool.Pool, transport http.RoundTripper) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	config, err := policy(ctx, db)
+	if err != nil {
+		return err
+	}
+	if config.Origin == "" {
+		return pgx.ErrNoRows
+	}
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var r reminder
 		var account, taskBlock string
@@ -182,7 +191,7 @@ func dispatch(ctx context.Context, db *pgxpool.Pool, transport http.RoundTripper
 		err := tx.QueryRow(ctx, `SELECT r.account_id::text,r.id::text,r.vault::text,coalesce(page_id::text,''),label,due,anchor,zone,frequency,attempts,coalesce(task_block::text,''),
  n.origin,n.topic,n.priority,n.show_title,n.preview,n.secret FROM nodeira_pilot.reminders r JOIN nodeira_pilot.notifications n USING(account_id)
  WHERE n.enabled AND n.origin=$1 AND NOT completed AND delivered_at IS NULL AND due<=now() AND (retry_at IS NULL OR retry_at<=now())
- ORDER BY due LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, ntfyOrigin()).Scan(&account, &r.ID, &r.Vault, &r.Page, &r.Label, &r.Due, &r.Anchor, &r.Zone, &r.Frequency, &r.Attempts, &taskBlock, &n.Origin, &n.Topic, &n.Priority, &n.Title, &n.Preview, &secret)
+ ORDER BY due LIMIT 1 FOR UPDATE OF r SKIP LOCKED`, config.Origin).Scan(&account, &r.ID, &r.Vault, &r.Page, &r.Label, &r.Due, &r.Anchor, &r.Zone, &r.Frequency, &r.Attempts, &taskBlock, &n.Origin, &n.Topic, &n.Priority, &n.Title, &n.Preview, &secret)
 		if err != nil {
 			return err
 		}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Nodeira private sync
-  version: 0.11.0
+  version: 0.11.1
   description: Go scopes each feed to the authenticated account. Account routes require the HTTPS Caddy listener. Web requests send a bearer handle and matching HttpOnly cookie. Native sessions use a bearer token.
 security:
   - device: []
@@ -96,7 +96,30 @@ paths:
       summary: Discover sign-in methods
       security: []
       responses:
-        '200': {description: "Boolean oidc flag"}
+        '200': {description: "Boolean oidc and setup flags"}
+  /v3/auth/setup:
+    post:
+      summary: Activate the first owner once from the same HTTPS origin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setupToken, username, password]
+              properties:
+                setupToken: {type: string, format: password, writeOnly: true}
+                username: {type: string}
+                password: {type: string, format: password, writeOnly: true}
+                remember: {type: boolean}
+      responses:
+        '200': {description: Browser session handle and proof cookie}
+        '400': {description: Invalid credentials format}
+        '403': {description: Invalid setup token or request origin}
+        '404': {description: Setup disabled}
+        '409': {description: Setup closed}
+        '429': {description: Server busy}
   /v3/auth/oidc:
     get:
       summary: Begin OpenID Connect sign-in
@@ -273,20 +296,57 @@ paths:
               type: object
       responses:
         '204': {description: "Signed out"}
-  /v3/backup:
+  /v3/admin:
     get:
-      summary: Download a PostgreSQL export with a separate operator credential
-      description: Requires a separate deployment backup token. The tar file contains sha256 and sync.dump. Partial requests are unsupported.
-      security:
-        - backup: []
+      summary: Read server health, settings and users as an administrator
+      responses:
+        '200': {description: Server overview}
+        '403': {description: Administrator access required}
+    post:
+      summary: Manage members as an administrator or manage roles and server policy as the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, password]
+              properties:
+                action: {type: string, enum: [create, reset, promote, demote, settings]}
+                password: {type: string, format: password, writeOnly: true}
+                username: {type: string}
+                newPassword: {type: string, format: password, writeOnly: true}
+                policy:
+                  type: object
+                  properties:
+                    origin: {type: string}
+                    mcp: {type: boolean}
+                    nativeLogin: {type: boolean}
+      responses:
+        '200': {description: Change saved}
+        '403': {description: Insufficient privileges or password confirmation failed}
+        '409': {description: Invalid role change or username}
+  /v3/backup:
+    post:
+      summary: Download a PostgreSQL archive as an administrator
+      description: Requires a web or native session and current password. The TAR includes sha256 and sync.dump.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: {type: string, format: password, writeOnly: true}
       responses:
         '200':
           description: Private archive of the current database export
           content:
             application/x-tar:
               schema: {type: string, format: binary}
-        '401': {description: Missing or invalid download token}
-        '404': {description: Backup downloads disabled}
+        '401': {description: Missing or invalid session}
+        '403': {description: Administrator access and password confirmation required}
         '416': {description: Request the entire archive}
         '503': {description: No completed export available}
   /v3/enroll:
@@ -432,7 +492,6 @@ components:
   securitySchemes:
     connector: {type: http, scheme: bearer, description: OAuth access token scoped to the MCP resource}
     browserProof: {type: apiKey, in: cookie, name: __Host-nodeira}
-    backup: {type: http, scheme: bearer}
     device: {type: http, scheme: bearer}
     invitation: {type: http, scheme: bearer, description: One-use invitation with a ten-minute lifetime}
   parameters:

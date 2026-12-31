@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/subtle"
+
 	"embed"
 	"encoding/json"
 	"fmt"
-	"html/template"
+
 	"net/http"
 	"slices"
 	"strings"
@@ -18,7 +18,6 @@ import (
 //go:generate bash ops/build-web.sh
 //go:embed web/* web/ui.js web/ui.css
 var browser embed.FS
-var backups = template.Must(template.ParseFS(browser, "web/backups.html"))
 
 var shellPaths = []string{"/", "/logo.svg", "/app.css", "/shell.css", "/ui.js", "/ui.css", "/app.js", "/tasks.js", "/accounts.js", "/explorer.js", "/commands.js", "/history.js", "/replica.js", "/merge.js", "/editor.js", "/format.js", "/block-model.js", "/clipboard.js", "/block-tools.js", "/files.js", "/direct.js", "/import.js", "/portable.js", "/bundled.js", "/plugins.js", "/plugin-model.js", "/plugin-settings.js", "/plugins.css"}
 var shellBuild, worker = buildWorker("")
@@ -82,11 +81,11 @@ func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
-	if s.backup == nil && strings.HasPrefix(r.URL.Path, "/backups") {
+	if strings.HasPrefix(r.URL.Path, "/backups") {
 		http.NotFound(w, r)
 		return true
 	}
-	if r.Method == http.MethodGet && r.URL.Path != "/backups" {
+	if r.Method == http.MethodGet {
 		mode, build, script := "", shellBuild, worker
 		if s.auth != nil {
 			mode, build, script = "password", passwordBuild, passwordWorker
@@ -123,30 +122,6 @@ func (s server) web(w http.ResponseWriter, r *http.Request) bool {
 		}
 		return true
 	}
-	if r.URL.Path != "/backups" || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return true
-	}
-	message := ""
-	if r.Method == http.MethodPost {
-		scheme := "https://"
-		if r.TLS == nil && r.URL.Scheme != "https" {
-			scheme = "http://"
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 2048)
-		if r.Header.Get("Origin") != scheme+r.Host || r.ParseForm() != nil {
-			w.WriteHeader(http.StatusForbidden)
-			return true
-		}
-		token := r.PostForm.Get("token")
-		if subtle.ConstantTimeCompare([]byte(token), []byte(s.backup.token)) == 1 {
-			s.backup.serve(w, r, token)
-			return true
-		}
-		message = "Token rejected. Use the backup token from the server configuration."
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-	}
-	backups.Execute(w, message)
+	w.WriteHeader(http.StatusMethodNotAllowed)
 	return true
 }

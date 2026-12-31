@@ -7,6 +7,7 @@ use std::time::Duration;
 type Job = mpsc::Receiver<(&'static str, Option<Value>)>;
 #[derive(Default)]
 pub struct Services {
+    pub admin: bool,
     jobs: Vec<Job>,
     alerts: Vec<Value>,
     connected: Vec<Value>,
@@ -61,6 +62,7 @@ impl Services {
                     match path {
                         "auth/profile" | "auth/avatar" => {
                             if let Some(name) = r["username"].as_str() {
+                                self.admin = r["admin"].as_bool().unwrap_or(false);
                                 self.name = name.into();
                             }
                             self.photo = r["avatar"]

@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -34,6 +35,13 @@ var codexSchema string
 //go:embed avatar.sql
 var avatarSchema string
 
+//go:embed admin.sql
+var adminSchema string
+
+//go:embed openapi.yaml
+var apiContract string
+var serverVersion = regexp.MustCompile(`(?m)^  version: (.+)$`).FindStringSubmatch(apiContract)[1]
+
 type server struct {
 	auth     *authService
 	user     session
@@ -41,7 +49,6 @@ type server struct {
 	db       *pgxpool.Pool
 	token    string
 	remote   bool
-	backup   *backupDownload
 }
 
 func main() {
@@ -91,8 +98,12 @@ func run(ctx context.Context) error {
 	}
 	token := os.Getenv("NODEIRA_SYNC_TOKEN")
 	url := os.Getenv("NODEIRA_DATABASE_URL")
-	if len(token) < 32 || url == "" {
-		return errors.New("set NODEIRA_DATABASE_URL and a random NODEIRA_SYNC_TOKEN of at least 32 characters")
+	publicHost := os.Getenv("NODEIRA_PUBLIC_HOST")
+	if url == "" {
+		return errors.New("set NODEIRA_DATABASE_URL")
+	}
+	if len(token) < 32 && (publicHost == "" || token != "") {
+		return errors.New("set a random NODEIRA_SYNC_TOKEN of at least 32 characters")
 	}
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -109,13 +120,10 @@ func run(ctx context.Context) error {
 		return errors.New("cannot start database pool")
 	}
 	defer db.Close()
-	backup, err := configuredBackup()
-	if err != nil {
-		return err
-	}
-	listeners := []*http.Server{endpoint(local, probes(server{db: db, token: token, backup: backup, releases: configuredReleases()}))}
-	if host := os.Getenv("NODEIRA_PUBLIC_HOST"); host != "" {
-		if !validPublicHost(host) || os.Getenv("NODEIRA_LISTEN_TLS") != "" || os.Getenv("NODEIRA_INDIVIDUAL_DEVICES") != "1" || os.Getenv("NODEIRA_REMOTE_TOKEN") != "" {
+	listeners := []*http.Server{endpoint(local, probes(server{db: db, token: token, releases: configuredReleases()}))}
+	individual := os.Getenv("NODEIRA_INDIVIDUAL_DEVICES")
+	if host := publicHost; host != "" {
+		if !validPublicHost(host) || os.Getenv("NODEIRA_LISTEN_TLS") != "" || (individual != "" && individual != "1") || os.Getenv("NODEIRA_REMOTE_TOKEN") != "" {
 			return errors.New("Caddy requires a DNS hostname, individual devices and no other remote listener")
 		}
 		var auth *authService
@@ -125,10 +133,10 @@ func run(ctx context.Context) error {
 				return err
 			}
 		}
-		public := server{auth: auth, db: db, remote: true, backup: backup, releases: configuredReleases()}
+		public := server{auth: auth, db: db, remote: true, releases: configuredReleases()}
 		listeners = append(listeners, endpoint(":3001", caddyHandler(host, public)))
 	} else if addr := os.Getenv("NODEIRA_LISTEN_TLS"); addr != "" {
-		remote, err := remoteEndpoint(addr, db, backup)
+		remote, err := remoteEndpoint(addr, db)
 		if err != nil {
 			return err
 		}
@@ -143,7 +151,7 @@ func run(ctx context.Context) error {
 		if os.Args[1] == "accounts" {
 			return manageAccount(startup, db, os.Args[2:])
 		}
-		if os.Args[1] != "devices" || len(listeners) != 2 || os.Getenv("NODEIRA_INDIVIDUAL_DEVICES") != "1" {
+		if os.Args[1] != "devices" || len(listeners) != 2 || (publicHost == "" && individual != "1") {
 			return errors.New("expected devices command with individual remote access enabled")
 		}
 		return manage(startup, db, os.Args[2:])
@@ -159,7 +167,7 @@ func run(ctx context.Context) error {
 	return serve(ctx, listeners)
 }
 
-func remoteEndpoint(addr string, db *pgxpool.Pool, backup *backupDownload) (*http.Server, error) {
+func remoteEndpoint(addr string, db *pgxpool.Pool) (*http.Server, error) {
 	if _, err := tailnetAddress(addr); err != nil {
 		return nil, err
 	}
@@ -172,7 +180,7 @@ func remoteEndpoint(addr string, db *pgxpool.Pool, backup *backupDownload) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("load TLS credentials: %w", err)
 	}
-	remote := endpoint(addr, server{db: db, token: remoteToken, remote: individual, backup: backup, releases: configuredReleases()})
+	remote := endpoint(addr, server{db: db, token: remoteToken, remote: individual, releases: configuredReleases()})
 	remote.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	return remote, nil
 }
@@ -194,7 +202,9 @@ func probes(s server) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.Handle("/", s)
+	if s.token != "" {
+		mux.Handle("/", s)
+	}
 	return mux
 }
 
@@ -254,7 +264,7 @@ func upgrade(ctx context.Context, db *pgxpool.Pool) error {
         )`); err != nil {
 		return err
 	}
-	migrations := []string{schema, devicesSchema, accountsSchema, integrationsSchema, tasksSchema, codexSchema, avatarSchema}
+	migrations := []string{schema, devicesSchema, accountsSchema, integrationsSchema, tasksSchema, codexSchema, avatarSchema, adminSchema}
 	var version, count int
 	if err = tx.QueryRow(ctx, "SELECT coalesce(max(version),0),count(*) FROM nodeira_pilot.migrations").Scan(&version, &count); err != nil {
 		return err

@@ -30,7 +30,7 @@ async function exercise(browser) {
   await page.waitForSelector("#account img",{state:"detached"});
   await upload();
   await page.waitForSelector("#account img");
-  await page.click("#sessions form[method=dialog] button");
+  await page.click("#sessions .backToNotes");
   await page.click("#new");
   const firstURL=page.url();
   assert.match(firstURL, /\/#\/note\/[0-9a-f-]{36}$/);
@@ -178,14 +178,7 @@ async function exercise(browser) {
   await page.click("#new");
   await page.fill("#title","After peer closed");
   await synced(page);
-  const start=await context.request.post(url+"/v3/auth/start",{data:{device:"Desktop"}});
-  const pending=await start.json();
-  const approval=await context.newPage();
-  await approval.goto(url+"/#connect");
-  await approval.fill("#code",pending.code);
-  await approval.click("#authorizeDevice button");
-  await approval.waitForSelector("#accountMessage:text('Approved')");
-  const auth=await context.request.post(url+"/v3/auth/poll",{data:pending});
+  const auth=await context.request.post(url+"/v3/auth/native",{data:{username:"test",password:"example-only-long-password",device:"Desktop"}});
   assert.equal(auth.status(),200);
   const {token}=await auth.json();
   const sync=()=>context.request.post(url+"/v3/sync",{headers:{Authorization:"Bearer "+token},data:{server:"",after:0,changes:[]}});
@@ -193,13 +186,13 @@ async function exercise(browser) {
   assert.equal(response.status(),200);
   const feed=await response.text();
   for (const name of ["Written offline","Independent note","After peer closed"]) assert.ok(feed.includes(name));
-  await approval.close();
+
   await page.click("#account");
   await page.locator("#devices .row").filter({hasText:"Desktop"}).getByText("Revoke").click();
   await page.waitForFunction(()=>!document.querySelector("#devices").textContent.includes("Desktop"));
   assert.equal((await sync()).status(),401);
   assert.equal(await page.textContent("#signedInAs"),"Signed in as test");
-  assert.equal(await page.locator("#sessions a[href='/backups']").isVisible(),true);
+  assert.equal(await page.locator("#sessions a[href='/backups'],#authorizeDevice,#showQR").count(),0);
   const exported=page.waitForEvent("download");
   await page.click("#exportAccount");
   const archive=await exported;
@@ -221,7 +214,7 @@ async function exercise(browser) {
   await page.click("#account");
   await page.waitForSelector("#signedInAs:text('Signed in as second')");
   assert.equal(await page.locator("#account img").count(),0);
-  await page.click("#sessions form[method=dialog] button");
+  await page.click("#sessions .backToNotes");
   const transient=await context.newPage();
   await transient.goto(url);
   await transient.waitForSelector("#workspace");

@@ -55,7 +55,7 @@ const assert=require('node:assert/strict')
    await p.getByText('Connect Codex',{exact:true}).waitFor()
    await p.locator('.mcpSetup .setupHint').waitFor()
    await p.keyboard.press('Escape')
-   await p.locator('#sessions').getByText('Close',{exact:true}).click()
+   await p.locator('#sessions').getByText('Back to notes',{exact:true}).click()
   }
   const rail='#views [title=Tasks]'
   const tasks=p.locator('#tasksView')

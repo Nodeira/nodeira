@@ -1,10 +1,10 @@
 # Reminders, ntfy and MCP
 
-Use Go 1.25 or newer. Build the React bundle with `bash ops/build-web.sh` before compiling the Go service. The server applies migrations through version 7 at startup. The Caddy stack generator passes the optional ntfy configuration through to the existing service. No new container is required.
+Use Go 1.25 or newer. Build the React bundle with `bash ops/build-web.sh` before compiling the Go service. The server applies migrations through version 8 at startup. The Caddy stack generator passes the optional ntfy configuration through to the existing service. No new container is required.
 
 ## ntfy delivery
 
-1. Set `NODEIRA_NTFY_ORIGIN` on the Go server to the trusted HTTPS origin of your ntfy server, for example `https://ntfy.example.org`. Omit the topic, path, query and credentials. Redirects are rejected.
+1. Open **Settings → Administration** and set the ntfy server (or initialize `NODEIRA_NTFY_ORIGIN` before first use) to the trusted HTTPS origin of your ntfy server, for example `https://ntfy.example.org`. Omit the topic, path, query and credentials. Redirects are rejected.
 2. To use access tokens, set `NODEIRA_NTFY_KEY` to 32 random bytes encoded as 64 hexadecimal characters. Generate once with `openssl rand -hex 32`, store it as a deployment secret and retain it separately from PostgreSQL. Changing the key requires re-entering saved tokens. Changing the origin disables existing settings.
 3. Subscribe to a private topic in ntfy. In Nodeira, open **Account → Notifications**, enter the topic and a token with publish permission, choose priority and send a test. Enable delivery and save. Tokens remain encrypted in the database, and the API returns only whether a token is present.
 4. Use the bell on a note, Quick Note or canvas. Open **Reminders** for all vaults, a vault filter, completed items and standalone reminders. Wait for new pages to sync first. Changes require connectivity. The Vite design preview stores examples in that browser only and sends nothing.
