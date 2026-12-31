@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up Nodeira and verify a PostgreSQL restore
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/nodeira-backup.env
+UMask=0077
+ExecStart=/usr/bin/python3 %h/.local/lib/nodeira/backup.py backup ${NODEIRA_BACKUP_ROOT}

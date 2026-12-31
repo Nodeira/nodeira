@@ -40,3 +40,14 @@ CLAUDE.md
 
 # Claude Code local settings
 .claude
+apps/desktop-rs/target
+
+apps/api-go/runtime/
+apps/api-go/dist/
+# Private sync archives
+nodeira-????????T??????Z-????????????/
+sync.dump
+.pending-*/
+
+# Private desktop pairing credential
+nodeira-device.json

@@ -91,7 +91,8 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    runs-on: ubuntu-latest
+    # Playwright 1.59.1 has no Ubuntu 26.04 browser dependency manifest.
+    runs-on: ubuntu-24.04
     # The suite existed but ran nowhere: it is not part of `pnpm test`, and no workflow
     # invoked it. It had already silently broken — its health check called a guarded route
     # unauthenticated — and nothing noticed.
@@ -104,7 +105,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U postgres -d nodeira"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -146,7 +147,7 @@ jobs:
 
       - name: Server logs on failure
         if: failure()
-        run: tail -100 /tmp/api.log /tmp/web.log
+        run: tail -n 100 /tmp/api.log /tmp/web.log
 
       - name: Upload report on failure
         if: failure()

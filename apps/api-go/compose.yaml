@@ -1,0 +1,42 @@
+name: nodeira-native
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nodeira
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ops/prepare.sh first}
+      NODEIRA_APP_PASSWORD: ${NODEIRA_APP_PASSWORD:?Run ops/prepare.sh first}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./ops/init-db.sh:/docker-entrypoint-initdb.d/01-nodeira.sh:ro
+    ports:
+      - "127.0.0.1:${NODEIRA_DB_PORT:-17452}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d nodeira"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+    stop_grace_period: 60s
+  sync:
+    tmpfs: ["/tmp:mode=1777"]
+    build: .
+    image: nodeira-sync:${NODEIRA_VERSION:-local}
+    restart: unless-stopped
+    network_mode: host
+    user: "${NODEIRA_UID:?Run ops/prepare.sh first}:${NODEIRA_GID:?Run ops/prepare.sh first}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODEIRA_DATABASE_URL: postgres://nodeira_app:${NODEIRA_APP_PASSWORD}@127.0.0.1:${NODEIRA_DB_PORT:-17452}/${NODEIRA_DATABASE_NAME:-nodeira}?sslmode=disable
+      NODEIRA_DESKTOP_RELEASE: "${NODEIRA_DESKTOP_RELEASE:-}"
+      NODEIRA_ANDROID_RELEASE: "${NODEIRA_ANDROID_RELEASE:-}"
+      NODEIRA_SYNC_TOKEN: ${NODEIRA_SYNC_TOKEN:?Run ops/prepare.sh first}
+      NODEIRA_LOCAL_ADDR: 127.0.0.1:${NODEIRA_LOCAL_PORT:-17451}
+    stop_grace_period: 55s
+volumes:
+  data:

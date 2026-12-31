@@ -1,0 +1,33 @@
+name: Windows native test build
+on:
+  push:
+    branches: [windows-check/desktop]
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        working-directory: apps/desktop-rs
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Windows x64
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked -p nodeira-desktop
+      - name: Test Windows desktop and document engine
+        run: cargo +stable test --release --locked --workspace --no-fail-fast
+      - name: Package portable client
+        run: ./packaging/windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nodeira-Windows-x64
+          path: apps/desktop-rs/target/windows-x64/
+          if-no-files-found: error
+          retention-days: 30

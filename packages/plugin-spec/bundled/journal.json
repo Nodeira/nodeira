@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "nodeira-journal",
+  "name": "Journal",
+  "icon": "calendar",
+  "folder": "Journal",
+  "schedule": "daily",
+  "fields": [
+    {
+      "key": "mood",
+      "label": "Mood",
+      "options": ["Great", "Good", "Okay", "Tired", "Stressed", "Sad"]
+    },
+    { "key": "listeningTo", "label": "Listening to" }
+  ]
+}

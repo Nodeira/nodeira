@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nodeira page v1",
+  "type": "object",
+  "required": ["schemaVersion", "id", "title", "properties", "blocks"],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "title": {
+      "type": "string"
+    },
+    "properties": {
+      "type": "object",
+      "properties": {
+        "pinned": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/block"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "block": {
+      "type": "object",
+      "required": ["id", "kind", "version", "props", "content", "children"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "props": {
+          "type": "object"
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "kind": {
+            "enum": ["core.paragraph", "core.heading", "core.bullet", "core.check", "core.code"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "children": {
+            "maxItems": 0
+          },
+          "content": {
+            "items": {
+              "$ref": "#/$defs/inline"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "core.heading"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "props": {
+                  "required": ["level"],
+                  "properties": {
+                    "level": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 6
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "core.check"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "props": {
+                  "required": ["checked"],
+                  "properties": {
+                    "checked": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "core.code"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "content": {
+                  "items": {
+                    "properties": {
+                      "type": {
+                        "const": "text"
+                      },
+                      "marks": {
+                        "maxItems": 0
+                      },
+                      "link": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "core.callout"
+              },
+              "version": {
+                "const": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "content": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "inline": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "text"
+          }
+        }
+      },
+      "then": {
+        "required": ["text"],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://[^/\\s?#]+([/?#][^\\s]*)?$"
+          },
+          "marks": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "if": {
+              "items": {
+                "enum": ["bold", "italic", "code"]
+              }
+            },
+            "then": {
+              "enum": [[], ["bold"], ["italic"], ["bold", "italic"], ["code"]]
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pageRef"
+              }
+            }
+          },
+          "then": {
+            "required": ["pageId"],
+            "properties": {
+              "pageId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "blockRef"
+              }
+            }
+          },
+          "then": {
+            "required": ["pageId", "blockId"],
+            "properties": {
+              "pageId": {
+                "$ref": "#/$defs/id"
+              },
+              "blockId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

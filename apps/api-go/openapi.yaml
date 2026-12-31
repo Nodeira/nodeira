@@ -1,0 +1,491 @@
+openapi: 3.1.0
+info:
+  title: Nodeira private sync
+  version: 0.11.0
+  description: Go scopes each feed to the authenticated account. Account routes require the HTTPS Caddy listener. Web requests send a bearer handle and matching HttpOnly cookie. Native sessions use a bearer token.
+security:
+  - device: []
+paths:
+  /mcp:
+    post:
+      summary: ChatGPT Streamable HTTP MCP endpoint
+      security: [{connector: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200': {description: MCP JSON-RPC response}
+        '202': {description: Accepted MCP notification}
+        '401': {description: OAuth challenge with protected resource metadata}
+  /v3/reminders:
+    get:
+      summary: List reminders for the current account ordered by due time
+      responses:
+        '200': {$ref: '#/components/responses/Reminders'}
+    post:
+      summary: Apply a versioned reminder edit and return the current list
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reminder]
+              properties:
+                action: {enum: [save, complete, snooze, remove]}
+                reminder: {$ref: '#/components/schemas/Reminder'}
+      responses:
+        '200': {$ref: '#/components/responses/Reminders'}
+        '400': {description: Invalid fields or unavailable target}
+        '409': {description: Stale version or missing reminder}
+  /v3/notifications:
+    get:
+      summary: Get ntfy settings without the saved token
+      responses:
+        '200': {description: Settings and token storage capability}
+    post:
+      summary: Save ntfy settings or test delivery without saving
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, topic, priority]
+              properties:
+                origin: {type: string}
+                enabled: {type: boolean}
+                topic: {type: string}
+                priority: {type: integer, minimum: 1, maximum: 5}
+                title: {type: boolean}
+                preview: {type: boolean}
+                token: {type: string, writeOnly: true}
+                clear: {type: boolean}
+                test: {type: boolean}
+      responses:
+        '200': {description: Saved settings or test acknowledgement}
+        '502': {description: Test delivery failed}
+  /v3/connectors:
+    get:
+      summary: List active ChatGPT grants and recent access
+      security: [{device: [], browserProof: []}]
+      responses:
+        '200': {description: Active grants}
+    post:
+      summary: Approve, deny or revoke a grant in a same-origin browser session
+      security: [{device: [], browserProof: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {enum: [approve, deny, revoke]}
+                id: {type: string, format: uuid}
+                query: {type: string}
+                vaults: {type: array, items: {type: string, format: uuid}}
+                write: {type: boolean, default: false}
+      responses:
+        '200': {description: Redirect or revocation acknowledgement}
+  /v3/auth/options:
+    get:
+      summary: Discover sign-in methods
+      security: []
+      responses:
+        '200': {description: "Boolean oidc flag"}
+  /v3/auth/oidc:
+    get:
+      summary: Begin OpenID Connect sign-in
+      security: []
+      responses:
+        '302': {description: "Redirect to provider"}
+        '404': {description: "SSO disabled"}
+  /v3/auth/callback:
+    get:
+      summary: Finish OpenID Connect sign-in
+      security: []
+      parameters:
+        - {in: query, name: state, required: true, schema: {type: string}}
+        - {in: query, name: code, required: true, schema: {type: string}}
+      responses:
+        '303': {description: "Redirect to browser with session handle"}
+        '401': {description: "Unlinked or invalid identity"}
+  /v3/auth/login:
+    post:
+      summary: Sign in with a local password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                remember: {type: boolean}
+      responses:
+        '200': {description: "JSON token handle and secure proof cookie"}
+        '401': {description: "Invalid credentials"}
+        '429': {description: "Rate limit exceeded"}
+  /v3/auth/native:
+    post:
+      summary: Sign in from a native client. Activity renews the 90-day inactivity period.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, device]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                device: {type: string, enum: [Desktop, Android]}
+      responses:
+        '200': {description: Native bearer token and server UUID}
+        '400': {description: Invalid device or browser origin}
+        '401': {description: Invalid credentials}
+        '429': {description: Rate limit exceeded}
+  /v3/export:
+    get:
+      summary: ZIP of all synced data and retained revisions in the authenticated account
+      responses:
+        '200':
+          description: Private unencrypted account archive
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '401': {description: Session required}
+        '429': {description: Export capacity reached}
+        '503': {description: Export failed}
+  /v3/auth/start:
+    post:
+      summary: Request native approval for five minutes
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device]
+              properties:
+                device: {type: string, enum: [Desktop, Android]}
+      responses:
+        '200': {description: "JSON code and private polling secret"}
+        '429': {description: "Too many pending requests"}
+  /v3/auth/poll:
+    post:
+      summary: Redeem an approved native request once
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, secret]
+              properties:
+                code: {type: string}
+                secret: {type: string}
+      responses:
+        '200': {description: "JSON token and server feed UUID"}
+        '202': {description: "Waiting for approval"}
+        '410': {description: "Invalid or expired request"}
+  /v3/auth/approve:
+    post:
+      summary: Authorize a pending app sign-in
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string}
+      responses:
+        '204': {description: "Approved"}
+        '410': {description: "Unknown or expired request"}
+  /v3/auth/sessions:
+    post:
+      summary: List active sessions and invitations
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200': {description: "Array with id, name, current, seen and until"}
+  /v3/auth/revoke:
+    post:
+      summary: Revoke a session belonging to this account
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, format: uuid}
+      responses:
+        '204': {description: "Request processed"}
+  /v3/auth/qr:
+    post:
+      summary: Generate a ten-minute Android invitation
+      security:
+        - device: []
+          browserProof: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200': {description: "Single-use invitation image in PNG format"}
+  /v3/auth/logout:
+    post:
+      summary: Revoke this session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '204': {description: "Signed out"}
+  /v3/backup:
+    get:
+      summary: Download a PostgreSQL export with a separate operator credential
+      description: Requires a separate deployment backup token. The tar file contains sha256 and sync.dump. Partial requests are unsupported.
+      security:
+        - backup: []
+      responses:
+        '200':
+          description: Private archive of the current database export
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        '401': {description: Missing or invalid download token}
+        '404': {description: Backup downloads disabled}
+        '416': {description: Request the entire archive}
+        '503': {description: No completed export available}
+  /v3/enroll:
+    post:
+      summary: Redeem a single-use phone invitation on the individual-device listener
+      security:
+        - invitation: []
+      responses:
+        '200':
+          description: Store the new credential privately and discard the invitation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: {type: string, minLength: 32}
+        '401': {description: "Expired, revoked or already redeemed invitation"}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/sync:
+    post:
+      summary: Submit conditional writes and read a page of the feed
+      description: |
+        Send an empty server and zero cursor only for the first read. Persist the server
+        UUID and highest observed revision with local state. Submit at most 128 changes
+        or 12 MiB per request. A stale revision leaves the server record unchanged.
+        Review the returned version before retrying edits. While more is true, pull
+        with the last revision as after and no additional writes. Keep the original
+        pending values until acknowledged, including across crashes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [server, after, changes]
+              properties:
+                server: {type: string}
+                after: {type: integer, format: int64, minimum: 0}
+                changes: {$ref: '#/components/schemas/Changes'}
+            examples:
+              bootstrap:
+                value: {server: '', after: 0, changes: []}
+              vault:
+                value:
+                  server: 11111111-1111-4111-8111-111111111111
+                  after: 0
+                  changes:
+                    - id: 22222222-2222-4222-8222-222222222222
+                      rev: 0
+                      data:
+                        vault: 22222222-2222-4222-8222-222222222222
+                        name: Personal
+                        icon: home
+                        folders: []
+      responses:
+        '200':
+          description: Latest version of each changed record in ascending revision order
+          headers:
+            Nodeira-Desktop-Version:
+              description: Optional published stable desktop version
+              schema: {type: string, pattern: '^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}$'}
+            Nodeira-Android-Code:
+              description: Optional published Android production version code
+              schema: {type: integer, minimum: 1, maximum: 2100000000}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server, changes, more]
+                properties:
+                  server: {type: string, format: uuid}
+                  changes: {$ref: '#/components/schemas/Changes'}
+                  more: {type: boolean}
+              example: {server: 11111111-1111-4111-8111-111111111111, changes: [], more: false}
+        '400': {description: Invalid batch. No changes applied.}
+        '401': {$ref: '#/components/responses/Denied'}
+        '409': {description: Wrong server identity or cursor beyond the current feed}
+        '413': {description: Request exceeds 12 MiB}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/history/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/ID'}
+    get:
+      summary: Fetch the latest 50 revision timestamps or one document
+      parameters:
+        - {name: server, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: rev, in: query, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: UTC revision list when rev is omitted. Otherwise the requested page document.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    maxItems: 50
+                    items:
+                      type: object
+                      required: [rev, date]
+                      properties:
+                        rev: {type: integer, format: int64}
+                        date: {type: string, example: '2026-12-27 22:13:45'}
+                  - {$ref: '../../packages/document-spec/page.schema.json'}
+        '400': {description: Invalid server or revision}
+        '401': {$ref: '#/components/responses/Denied'}
+        '404': {description: No such revision for that server and page}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v3/assets/{id}:
+    description: Supply server and after together to verify the feed identity and cursor before transfer.
+    parameters:
+      - {name: server, in: query, schema: {type: string, format: uuid}}
+      - {name: after, in: query, schema: {type: integer, minimum: 0}}
+      - {$ref: '#/components/parameters/ID'}
+    put:
+      summary: Upload original immutable bytes before submitting a file page
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '204': {description: Stored or already present with identical bytes}
+        '401': {$ref: '#/components/responses/Denied'}
+        '400': {description: Invalid feed guard}
+        '409': {description: Different bytes already exist for this ID or feed guard failed}
+        '413': {description: Upload exceeds 64 MiB or could not be read}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    get:
+      summary: Download an attachment by page UUID
+      responses:
+        '200':
+          description: Original bytes
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Denied'}
+        '400': {description: Invalid feed guard}
+        '404': {description: Missing attachment}
+        '409': {description: Feed guard failed}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    connector: {type: http, scheme: bearer, description: OAuth access token scoped to the MCP resource}
+    browserProof: {type: apiKey, in: cookie, name: __Host-nodeira}
+    backup: {type: http, scheme: bearer}
+    device: {type: http, scheme: bearer}
+    invitation: {type: http, scheme: bearer, description: One-use invitation with a ten-minute lifetime}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Reminders:
+      description: Current reminder list
+      content:
+        application/json:
+          schema: {type: array, items: {$ref: '#/components/schemas/Reminder'}}
+    Denied: {description: "Missing, invalid or revoked credential"}
+    Unavailable: {description: Database unavailable}
+  schemas:
+    Reminder:
+      type: object
+      required: [vault]
+      properties:
+        id: {type: string, description: Omit for new reminders}
+        vault: {type: string, format: uuid}
+        page: {type: string, description: Optional page UUID}
+        label: {type: string}
+        due: {type: string, format: date-time}
+        zone: {type: string}
+        frequency: {enum: [once, daily, weekdays, weekly, monthly, yearly]}
+        version: {type: integer, description: Required for existing reminders}
+        completed: {type: boolean, readOnly: true}
+        delivered: {type: [string, 'null'], format: date-time, readOnly: true}
+        attempts: {type: integer, readOnly: true}
+    Changes:
+      type: array
+      maxItems: 128
+      items:
+        type: object
+        required: [id, rev, data]
+        properties:
+          id: {type: string, format: uuid}
+          rev: {type: integer, format: int64, minimum: 0, description: Expected revision on write. Zero for a new record.}
+          data:
+            type: object
+            required: [vault]
+            properties:
+              vault: {type: string, format: uuid}
+              name: {type: string}
+              icon: {type: string}
+              folders: {type: array, items: {type: object}}
+              entry:
+                type: object
+                required: [editor]
+                properties:
+                  editor: {$ref: '../../packages/document-spec/page.schema.json'}
+                  trashed: {type: boolean, description: Send false explicitly to restore a trashed record.}
+                  folder: {type: [string, 'null']}
+                  file: {type: [object, 'null']}
+            oneOf:
+              - required: [entry]
+              - required: [folders, name, icon]

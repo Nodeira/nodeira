@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "NodeiraAndroid"
 include(":app")
+include(":notes")

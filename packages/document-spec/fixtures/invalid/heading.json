@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "01940000-0000-7000-8000-000000000000",
+  "title": "",
+  "properties": {},
+  "blocks": [
+    {
+      "id": "01940000-0000-7000-8000-000000000001",
+      "kind": "core.heading",
+      "version": 1,
+      "content": [
+        {
+          "type": "text",
+          "text": "hello"
+        }
+      ],
+      "props": {
+        "level": 7
+      },
+      "children": []
+    }
+  ]
+}
