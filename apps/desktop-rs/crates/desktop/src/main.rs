@@ -365,7 +365,7 @@ impl Desktop {
             Prompt::Page => "New page",
             Prompt::Canvas => "New canvas",
             Prompt::Folder => "New folder",
-            Prompt::Task => "Add task",
+            Prompt::Task => "Add checklist item",
         };
         let mut save = false;
         let mut cancel = false;
@@ -746,7 +746,17 @@ impl eframe::App for Desktop {
                 .into_iter()
                 .filter(|_| !account_open)
             {
-                self.import(file.path());
+                let v = &mut self.vaults[self.active];
+                if let Some(store) = &self.store
+                    && let Some(item) = v.current()
+                    && rich::standalone(item.page())
+                    && files::image_path(file.path())
+                {
+                    let block = item.page().blocks[0].id;
+                    self.error = files::canvas_image(&store.root, v, block, file.path()).err();
+                } else {
+                    self.import(file.path());
+                }
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F))
                 || !ui.ctx().egui_wants_keyboard_input()
@@ -870,6 +880,13 @@ impl eframe::App for Desktop {
                     self.error = Some(e.to_string())
                 }
             });
+        if let Some((block, path)) = ui.data_mut(|d| {
+            d.remove_temp::<(Uuid, std::path::PathBuf)>(egui::Id::unique("canvas image"))
+        }) && let Some(store) = &self.store
+        {
+            self.error =
+                files::canvas_image(&store.root, &mut self.vaults[self.active], block, &path).err();
+        }
         self.organizer_dialog(ui);
         self.show_links(ui);
         self.palette(ui);

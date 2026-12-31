@@ -61,7 +61,21 @@ class Notebook(private val app: NotesApp) {
     val importError = MutableStateFlow("")
     val importing = MutableStateFlow(false)
 
-    fun importFile(vault: String, folder: String?, uri: Uri, photo: java.io.File? = null) {
+    fun canvasImage(vault:String,uri:Uri,attach:(String)->Unit){
+        val owner=state.value.rows[vault]?.current?:return
+        var folder=owner.items("folders").find{it.text("parent").isEmpty()&&it.text("name")=="Attachments"&&it.text("trashed")!="true"}?.text("id")
+        if(folder==null){
+            folder=java.util.UUID.randomUUID().toString()
+            val add=buildJsonObject{put("id",folder);put("name","Attachments");put("parent",JsonNull)}
+            if(!organize{state->
+                val row=state.rows.getValue(vault)
+                state.copy(rows=state.rows+(vault to row.copy(current=row.current.set("folders",JsonArray(row.current.items("folders")+add)))))
+            })return
+        }
+        importFile(vault,folder,uri,onImage=attach)
+    }
+
+    fun importFile(vault: String, folder: String?, uri: Uri, photo: java.io.File? = null,onImage:((String)->Unit)?=null) {
         if (!importing.compareAndSet(false, true)) return
         scope.launch {
             val id = java.util.UUID.randomUUID().toString()
@@ -86,6 +100,7 @@ class Notebook(private val app: NotesApp) {
                         saving.value = false
                     }
                 }
+                if(onImage!=null&&data.attachment.text("kind")=="Image")withContext(Dispatchers.Main){onImage(id)}
                 photo?.delete()
                 retry()
             } catch (e: Exception) {

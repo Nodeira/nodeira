@@ -184,7 +184,7 @@ import kotlinx.serialization.json.*
             val bid = item.text("id")
             key(bid) {
                 if (!item.editable) {
-                    RichFigure(book,item,blocks,targets,open,standalone){update(index,it)}
+                    RichFigure(book,data.text("vault"),item,blocks,targets,open,standalone){update(index,it)}
                 } else {
                     val target = remember { FocusRequester() }
                     val body = item.words

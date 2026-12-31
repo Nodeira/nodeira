@@ -38,10 +38,37 @@ private fun PdfPreview(book: Notebook, data:JsonObject) {
 }
 
 @Composable
-private fun Board(props: JsonObject,targets:List<JsonObject>,open:(String)->Unit,change:(JsonObject)->Unit,readonly:Boolean=false) {
-    Box(Modifier.fillMaxWidth().aspectRatio(2f).background(Edge,shape)){
-        Cards(props,targets,open,change,readonly)
+private fun Board(book:Notebook,vault:String,props: JsonObject,targets:List<JsonObject>,open:(String)->Unit,change:(JsonObject)->Unit,readonly:Boolean=false) {
+    var full by remember { mutableStateOf(false) }
+    val owner = rememberCoroutineScope()
+    val current by rememberUpdatedState(props)
+    val save by rememberUpdatedState(change)
+    val choose=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)book.canvasImage(vault,uri){id->
+            if (!owner.isActive) return@canvasImage
+            val cards=current.items("cards")
+            val card=buildJsonObject{
+                put("id",java.util.UUID.randomUUID().toString())
+                put("pageId",id);put("label","");put("width",340);put("height",240)
+                put("x",25+cards.size%4*240);put("y",25+cards.size/4%4*115)
+            }
+            save(current.set("cards",JsonArray(cards+card)))
+        }
     }
+    @Composable fun content(){
+        Row{
+            OutlinedButton({full=!full}){Text(if(full)"Exit full screen" else "Full screen")}
+            if(!readonly)OutlinedButton({choose.launch(arrayOf("image/*"))}){Text("+ Image")}
+        }
+        Box(Modifier.fillMaxWidth().aspectRatio(2f).background(Edge,shape)){
+            Cards(book,props,targets,open,change,readonly)
+        }
+    }
+    if(full)androidx.compose.ui.window.Dialog({full=false},properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+        Surface(Modifier.fillMaxSize()){
+            Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).widthIn(min=760.dp,max=1440.dp)){content()}
+        }
+    }else content()
 }
 
 @Composable
@@ -75,7 +102,7 @@ private fun GridEditor(props:JsonObject,change:(JsonObject)->Unit){
 }
 
 @Composable
-internal fun RichFigure(book:Notebook,item:JsonObject,blocks:List<JsonObject>,targets:List<JsonObject>,open:(String)->Unit,standalone:Boolean,change:(JsonObject?)->Unit){
+internal fun RichFigure(book:Notebook,vault:String,item:JsonObject,blocks:List<JsonObject>,targets:List<JsonObject>,open:(String)->Unit,standalone:Boolean,change:(JsonObject?)->Unit){
     val kind=item.text("kind")
     val key=kind.substringAfter(".")
     if(item.text("version")!="1" || key !in extraKinds || kind!=(if(key=="task-summary")"core." else "nodeira.")+key ||
@@ -88,13 +115,13 @@ internal fun RichFigure(book:Notebook,item:JsonObject,blocks:List<JsonObject>,ta
     Column(Modifier.fillMaxWidth().padding(vertical=6.dp).background(Panel,shape).padding(10.dp)){
         when(key){
             "table"->GridEditor(props,::set)
-            "canvas"->Board(props,targets,open,::set)
+            "canvas"->Board(book,vault,props,targets,open,::set)
             "canvas-ref"->{
                 val source=targets.find{it.page.text("id")==props.text("pageId")}
                 val board=source?.blocks?.find{it.text("id")==props.text("canvasId") && it.text("kind")=="nodeira.canvas" && it.text("version")=="1"}
                 if(board==null)Text("Canvas unavailable") else {
                     TextButton({open(props.text("pageId"))}){Text("Open "+source.page.text("title").ifEmpty{"canvas"})}
-                    Board(board.obj("props"),targets,open,{},true)
+                    Board(book,vault,board.obj("props"),targets,open,{},true)
                 }
             }
             "toggle"->{
@@ -127,7 +154,7 @@ internal fun RichFigure(book:Notebook,item:JsonObject,blocks:List<JsonObject>,ta
 }
 
 @Composable
-private fun BoxScope.Cards(props:JsonObject,targets:List<JsonObject>,open:(String)->Unit,change:(JsonObject)->Unit,readonly:Boolean) {
+private fun BoxScope.Cards(book:Notebook,props:JsonObject,targets:List<JsonObject>,open:(String)->Unit,change:(JsonObject)->Unit,readonly:Boolean) {
     val cards=props.items("cards")
     var selected by remember {mutableStateOf<JsonObject?>(null)}
     fun save(card: JsonObject?) {
@@ -185,6 +212,20 @@ private fun BoxScope.Cards(props:JsonObject,targets:List<JsonObject>,open:(Strin
                         point=next
                     }
                 }.padding(horizontal=6.dp,vertical=3.dp)){
+                val image=targets.find{it.page.text("id")==c.text("pageId")&&it.attachment.text("kind")=="Image"}
+                if(image!=null){
+                    val preview by produceState<Bitmap?>(null,image.page.text("id")){
+                        value=withContext(Dispatchers.IO){
+                            runCatching{
+                                val source=android.graphics.ImageDecoder.createSource(book.attachmentFile(image))
+                                android.graphics.ImageDecoder.decodeBitmap(source){decoder,info,_->
+                                    decoder.setTargetSampleSize((maxOf(info.size.width,info.size.height)/640).coerceAtLeast(1))
+                                }
+                            }.getOrNull()
+                        }
+                    }
+                    preview?.let{Image(it.asImageBitmap(),image.displayName,Modifier.fillMaxSize())}
+                }
                 Text(c.text("label"),color=Ink,style=MaterialTheme.typography.labelSmall,maxLines=2)
             }
         }
@@ -210,7 +251,7 @@ private fun BoxScope.Cards(props:JsonObject,targets:List<JsonObject>,open:(Strin
                 CardChoices("Connect to",cards.filter{it!=original}.map{it.text("id") to it.text("label")},card.text("to")){card=card.set("to",it)}
                 if(original in cards)TextButton({save(null)}){Text("Remove card")}
             }
-        },confirmButton={TextButton({save(card)},enabled=card.text("label").isNotBlank() && (card.text("href").isBlank()||validWebAddress(card.text("href")))){Text("Save")}},
+        },confirmButton={TextButton({save(card)},enabled=(card.text("label").isNotBlank()||card.text("pageId").isNotBlank()) && (card.text("href").isBlank()||validWebAddress(card.text("href")))){Text("Save")}},
         dismissButton={TextButton({selected=null}){Text("Cancel")}})
     }
 }

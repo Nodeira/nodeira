@@ -176,6 +176,35 @@ pub struct Viewer {
     texture: Option<egui::TextureHandle>,
     error: Option<String>,
 }
+pub(super) fn thumbnail(ui: &mut Ui, root: &Path, id: Uuid, bounds: egui::Rect) {
+    let key = ui.scope_id().with(("thumb", root, id));
+    let shared = ui.data_mut(|data| {
+        data.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Viewer>>>(key)
+            .clone()
+    });
+    let Ok(mut viewer) = shared.lock() else {
+        return;
+    };
+    if viewer.current != Some(id) {
+        viewer.number = 1;
+        viewer.current = Some(id);
+        viewer.start(ui, root, id, Kind::Image);
+    }
+    viewer.poll(ui);
+    if let Some(t) = &viewer.texture {
+        let size = t.size_vec2();
+        let dest = egui::Rect::from_center_size(
+            bounds.center(),
+            size * (bounds.width() / size.x).min(bounds.height() / size.y),
+        );
+        ui.painter_at(bounds).image(
+            t.id(),
+            dest,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            egui::Color32::WHITE,
+        );
+    }
+}
 pub(super) fn embedded(ui: &mut Ui, root: &Path, id: Uuid) {
     let key = ui.scope_id().with(("pdf", root, id));
     let shared = ui.data_mut(|data| {
@@ -427,8 +456,85 @@ pub(super) fn markdown(ui: &mut Ui, source: &str) {
     }
 }
 
+pub fn image_path(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .as_str(),
+        "jpg" | "jpeg" | "gif" | "png" | "webp" | "bmp"
+    )
+}
+pub fn canvas_image(root: &Path, v: &mut Vault, block: Uuid, source: &Path) -> Result<()> {
+    if !image_path(source) {
+        return Err("Choose an image".into());
+    }
+    let mut page = v.current().ok_or("No open canvas")?.page().clone();
+    let canvas = page
+        .blocks
+        .iter_mut()
+        .find(|b| b.id == block && b.kind == "nodeira.canvas")
+        .ok_or("Canvas closed")?;
+    let cards = canvas
+        .props
+        .entry("cards".to_owned())
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+        .ok_or("Invalid cards")?;
+    let dest = v.destination;
+    let folder = v
+        .folders
+        .iter()
+        .find(|f| f.parent.is_none() && f.name == "Attachments" && f.trashed != Some(true))
+        .map(|f| f.id)
+        .unwrap_or_else(|| v.add_folder(None, "Attachments".into()));
+    v.destination = Some(folder);
+    let result = import(root, v, source);
+    v.destination = dest;
+    result?;
+    let image = v.active.ok_or("Image import failed")?;
+    v.close(image);
+    v.open(page.id);
+    cards.push(serde_json::json!({"id":Uuid::new_v4(),"pageId":image,"label":"","x":25+cards.len()%4*240,"y":25+cards.len()/4%4*115,"width":340,"height":240}));
+    v.editor()
+        .ok_or("Canvas closed")?
+        .restore(page)
+        .map_err(err)
+}
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn canvas_images_share_the_attachment_folder_and_keep_the_canvas_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("files")).unwrap();
+        let mut v = Vault::empty("Test".into());
+        v.create_canvas("Board".into()).unwrap();
+        let page = v.active;
+        let block = v.current().unwrap().page().blocks[0].id;
+        let file = root.join("Image.PNG");
+        fs::write(&file, b"image bytes").unwrap();
+        for _ in 0..2 {
+            canvas_image(root, &mut v, block, &file).unwrap();
+            assert_eq!(v.active, page);
+        }
+        let folders: Vec<_> = v
+            .folders
+            .iter()
+            .filter(|f| f.name == "Attachments")
+            .collect();
+        assert_eq!(folders.len(), 1);
+        let cards = v.current().unwrap().page().blocks[0].props["cards"]
+            .as_array()
+            .unwrap();
+        assert_eq!(cards.len(), 2);
+        for card in cards {
+            let id = serde_json::from_value(card["pageId"].clone()).unwrap();
+            assert_eq!(v.get(id).unwrap().folder, Some(folders[0].id));
+        }
+    }
+
     use super::*;
     #[test]
     fn imports_round_trip_and_markdown_edits_leave_original_untouched() {

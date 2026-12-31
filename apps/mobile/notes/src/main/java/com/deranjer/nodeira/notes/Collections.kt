@@ -3,6 +3,7 @@ package com.deranjer.nodeira.notes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -76,7 +77,7 @@ internal data class TaskRef(val data:JsonObject,val block:JsonObject){
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Text(data.displayName,Modifier.weight(1f).clickable{expanded=if(expanded==key)"" else key}.padding(14.dp),maxLines=2)
                             Action(Icons.Outlined.PushPin,if(data.pin)"Unpin" else "Pin",if(data.pin)Mint else Soft){book.togglePin(data)}
-                            Action(Icons.Outlined.OpenInNew,"Full editor"){open(key)}
+                            Action(Icons.AutoMirrored.Outlined.OpenInNew,"Full editor"){open(key)}
                         }
                         if(expanded==key)QuickEdit(data,book){expanded=""}
                         else Text(data.blocks.joinToString("\n"){it.words},Modifier.fillMaxWidth().clickable{expanded=key}.padding(12.dp),maxLines=4,color=Soft)
@@ -100,7 +101,7 @@ internal data class TaskRef(val data:JsonObject,val block:JsonObject){
                                     Text(t.block.words)
                                     Text(listOf(t.meta.text("priority"),t.meta.text("date"),localMinute(t.meta.text("remindAt"))).filter{it.isNotEmpty()}.joinToString(" · "),color=Soft)
                                 }
-                                if(!t.data.isTaskPage)Action(Icons.Outlined.OpenInNew,"Open source"){open(t.id)}
+                                if(!t.data.isTaskPage)Action(Icons.AutoMirrored.Outlined.OpenInNew,"Open source"){open(t.id)}
                                 else Action(Icons.Outlined.Delete,"Move to Trash"){book.trash(t.id,true)}
                             }
                             if(alerts&&!completed)TextButton({t.write(book,t.block.scheduled(t.meta.set("remindAt",Instant.now().plusSeconds(900).toString())))}){Text("Snooze 15 min")}

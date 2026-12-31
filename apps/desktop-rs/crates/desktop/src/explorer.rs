@@ -270,7 +270,18 @@ impl Desktop {
                 if files && v.entries.iter().any(|e| !v.hidden(e) && e.pinned()) {
                     ui.label(RichText::new("PINNED").size(11.).color(MUTED));
                     for e in v.entries.iter().filter(|e| !v.hidden(e) && e.pinned()) {
-                        let response = line(ui, e.name(), 0, v.active == Some(e.page().id), "pin");
+                        let response = line(
+                            ui,
+                            e.name(),
+                            0,
+                            v.active == Some(e.page().id),
+                            match e.file.as_ref().map(|f| f.kind) {
+                                None if rich::standalone(e.page()) => "layers",
+                                Some(files::Kind::Image) => "image",
+                                Some(files::Kind::Markdown) => "code",
+                                _ => "file",
+                            },
+                        );
                         let source = tree::Source::visible(v, Row::Page(e.page().id), e.folder);
                         response.dnd_set_drag_payload(source);
                         response.context_menu(|ui| tree::menu(ui, source, v, &mut pending));

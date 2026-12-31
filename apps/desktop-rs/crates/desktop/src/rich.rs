@@ -385,11 +385,41 @@ pub fn supported(b: &Block) -> bool {
         )
 }
 
-fn canvas(ui: &mut Ui, b: &mut Block, targets: &[(Uuid, String)], open: &mut Option<Uuid>) {
-    let w = ui.available_width().max(1.);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, w * 0.5), egui::Sense::hover());
-    ui.painter_at(rect).rect_filled(rect, 6., RAIL);
-    cards(ui, b, rect, targets, open);
+type Target = (Uuid, String, bool);
+fn canvas(
+    ui: &mut Ui,
+    b: &mut Block,
+    targets: &[Target],
+    open: &mut Option<Uuid>,
+    root: Option<&Path>,
+) {
+    let key = egui::Id::unique(("full canvas", b.id));
+    let full = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    let mut board = |ui: &mut Ui, h: f32| {
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width().max(1.), h.max(1.)),
+            egui::Sense::hover(),
+        );
+        ui.painter_at(rect).rect_filled(rect, 6., RAIL);
+        cards(ui, b, rect, targets, open, root);
+    };
+    if full {
+        let response = egui::Modal::new(key).show(ui.ctx(), |ui| {
+            let size = ui.ctx().content_rect().size();
+            ui.set_width((size.x - 48.).max(1.));
+            let exit = ui.button("Exit full screen").clicked();
+            board(ui, size.y - 190.);
+            exit
+        });
+        if response.inner || response.should_close() {
+            ui.data_mut(|d| d.insert_temp(key, false));
+        }
+    } else {
+        if ui.button("Full screen").clicked() {
+            ui.data_mut(|d| d.insert_temp(key, true));
+        }
+        board(ui, ui.available_width() * 0.5);
+    }
 }
 
 fn table(ui: &mut Ui, b: &mut Block) {
@@ -451,11 +481,7 @@ fn table(ui: &mut Ui, b: &mut Block) {
     b.props.insert("rows".into(), json!(rows));
 }
 
-type References<'a> = (
-    &'a [(Uuid, String)],
-    &'a [(Uuid, String)],
-    &'a [CanvasSource],
-);
+type References<'a> = (&'a [(Uuid, String)], &'a [Target], &'a [CanvasSource]);
 pub fn figure(
     ui: &mut Ui,
     e: &mut Editor,
@@ -526,13 +552,13 @@ pub fn figure(
                         *open = Some(c.page);
                     }
                     if let Some(mut board) = c.block.clone() {
-                        ui.add_enabled_ui(false, |ui| canvas(ui, &mut board, targets, open));
+                        ui.add_enabled_ui(false, |ui| canvas(ui, &mut board, targets, open, root));
                     }
                 } else {
                     ui.label("Canvas unavailable");
                 }
             }
-            "nodeira.canvas" => canvas(ui, &mut b, targets, open),
+            "nodeira.canvas" => canvas(ui, &mut b, targets, open, root),
             _ => (),
         }
         remove = !standalone(e.page()) && ui.small_button("Remove block").clicked();
@@ -555,8 +581,9 @@ fn cards(
     ui: &mut Ui,
     b: &mut Block,
     rect: egui::Rect,
-    targets: &[(Uuid, String)],
+    targets: &[Target],
     open: &mut Option<Uuid>,
+    root: Option<&Path>,
 ) {
     let mut list = b
         .props
@@ -649,6 +676,14 @@ fn cards(
                     BG
                 },
             );
+            if let Some(root) = root
+                && let Some((id, _, true)) = targets
+                    .iter()
+                    .find(|(id, _, _)| c["pageId"] == id.to_string())
+                && ui.is_rect_visible(bounds)
+            {
+                files::thumbnail(ui, root, *id, bounds);
+            }
             painter.rect_stroke(
                 bounds,
                 5.,
@@ -663,6 +698,13 @@ fn cards(
                 INK,
             );
         }
+    }
+    if ui.button("+ Image").clicked()
+        && let Some(path) = rfd::FileDialog::new()
+            .add_filter("Images", &["jpg", "jpeg", "png", "gif", "webp", "bmp"])
+            .pick_file()
+    {
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("canvas image"), (b.id, path)));
     }
     if ui.button("+ Card").clicked() {
         selected = Uuid::new_v4().to_string();
@@ -702,16 +744,16 @@ fn cards(
                     card["pageId"] = json!("");
                     ui.close();
                 }
-                for (id, label) in targets {
+                for (id, label, _) in targets {
                     if ui.button(label).clicked() {
                         card["pageId"] = json!(id);
                         ui.close();
                     }
                 }
             });
-            if let Some((id, name)) = targets
+            if let Some((id, name, _)) = targets
                 .iter()
-                .find(|(id, _)| card["pageId"] == id.to_string())
+                .find(|(id, _, _)| card["pageId"] == id.to_string())
                 && ui.button(name).clicked()
             {
                 *open = Some(*id);

@@ -269,7 +269,15 @@ impl Desktop {
             v.entries
                 .iter()
                 .filter(|item| item.page().id != id && !v.hidden(item))
-                .map(|item| (item.page().id, item.name().to_string()))
+                .map(|item| {
+                    (
+                        item.page().id,
+                        item.name().to_string(),
+                        item.file
+                            .as_ref()
+                            .is_some_and(|f| f.kind == files::Kind::Image),
+                    )
+                })
                 .collect()
         } else {
             vec![]
@@ -374,7 +382,7 @@ impl Desktop {
                                 0,
                                 (&pdfs, &targets, &canvases),
                                 &mut open_pdf,
-                                None,
+                                self.store.as_ref().map(|s| s.root.as_path()),
                             );
                         }
                         self.extensions.header(ui, e, &disabled, &mut history)?;
@@ -450,7 +458,7 @@ impl Desktop {
                             ui.ctx().request_repaint();
                         }
                         ui.add_space(16.);
-                        if Button::new("+ Add task").show(ui).clicked() {
+                        if Button::new("+ Add checklist item").show(ui).clicked() {
                             prompt = Some(Prompt::Task)
                         }
                         Ok(())

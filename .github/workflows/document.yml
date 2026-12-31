@@ -79,7 +79,7 @@ jobs:
       - name: Build the embedded React workspace
         run: |
           bash apps/api-go/ops/build-web.sh
-          node --test apps/api-go/ops/test-*.mjs
+          cd apps/api-go && node --test ops/test-*.mjs
       - name: Exercise Android pairing and two Rust replicas against PostgreSQL
         working-directory: apps/api-go
         env:

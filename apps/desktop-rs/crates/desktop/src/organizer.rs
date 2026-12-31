@@ -500,38 +500,25 @@ impl Desktop {
                                     p.title = title;
                                     e.restore(p)?;
                                 }
-                                for i in 0..e.page().blocks.len() {
-                                    let b = e.page().blocks[i].clone();
-                                    if !b.editable_text() {
+                                let mut at = 0;
+                                while at < e.page().blocks.len() {
+                                    if !e.page().blocks[at].editable_text() {
+                                        at += 1;
                                         continue;
                                     }
-                                    let mut text = b.text()?;
-                                    let bid = b.id;
-                                    let mut checked =
-                                        b.props.get("checked") == Some(&Value::Bool(true));
-                                    let is_check = b.kind == "core.check";
-                                    let mut toggle_item = false;
-                                    ui.horizontal(|ui| {
-                                        if is_check {
-                                            toggle_item = ui.checkbox(&mut checked, "").changed();
-                                        }
-                                        if b.kind == "core.bullet" {
-                                            ui.label("•");
-                                        }
-                                        if ui.text_edit_singleline(&mut text).changed() {
-                                            let mut p = e.page().clone();
-                                            p.blocks[i].content = Block::paragraph(&text).content;
-                                            let _ = e.restore(p);
-                                        }
-                                        if is_check {
-                                            let pos =
-                                                ui.next_widget_position() + egui::vec2(12., 10.);
-                                            flag(ui, e, i, pos);
-                                        }
-                                    });
-                                    if toggle_item {
-                                        toggle(e, bid, checked)?;
+                                    let (n, action) = continuous::show(
+                                        ui,
+                                        e,
+                                        at,
+                                        false,
+                                        "Quick note body",
+                                        &v.disabled,
+                                    )?;
+                                    if let Some(command) = action {
+                                        command.apply(e)?;
+                                        break;
                                     }
+                                    at += n;
                                 }
                                 ui.horizontal(|ui| {
                                     for (label, kind) in [
