@@ -171,78 +171,72 @@ fun PluginSettings(plugin: PagePlugin, vaultName: String, close: () -> Unit,
     LaunchedEffect(items.size) {
         if (adding) { scroll.scrollTo(scroll.maxValue); adding = false }
     }
-    AlertDialog(onDismissRequest = close,
-        title = {
-            Column {
-                Text(if (habits) "Manage habits" else if (journal) "Journal settings" else plugin.name)
-                if (journal) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(!fields, { fields = false }, { Text("Moods") })
-                    FilterChip(fields, { fields = true }, { Text("Fields") })
-                }
+    ManagementPage(if (habits) "Manage habits" else if (journal) "Journal" else plugin.name, close, {
+        Button({ save(original, items) }, enabled = valid && items != original.choices) { Text("Save") }
+    }) {
+        if (journal) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilterChip(!fields, { fields = false }, { Text("Moods") })
+            FilterChip(fields, { fields = true }, { Text("Fields") })
+        }
+        Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("$vaultName · Changes sync across devices. Restore a removed item to see its history.", color = Soft)
+            if (plugin.reviewSettings) {
+                val count = plugin.choices.count { !it.removed }
+                Text(when {
+                    journal -> "Review moods and fields. Restore a mood, rename duplicates or remove extra rows."
+                    count > 12 -> "Showing ${plugin.fields.size} of $count. Keep up to 12 unique names. History is preserved."
+                    else -> "Rename duplicate rows to show them in the tracker."
+                }, color = Peach)
             }
-        },
-        text = {
-            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("$vaultName · Changes sync across devices. Restore a removed item to see its history.", color = Soft)
-                if (plugin.reviewSettings) {
-                    val count = plugin.choices.count { !it.removed }
-                    Text(when {
-                        journal -> "Review moods and fields. Restore a mood, rename duplicates or remove extra rows."
-                        count > 12 -> "Showing ${plugin.fields.size} of $count. Keep up to 12 unique names. History is preserved."
-                        else -> "Rename duplicate rows to show them in the tracker."
-                    }, color = Peach)
-                }
-                if (journal && fields) Text("Mood and Listening to are built in. Add your own fields below.", color = Lavender)
-                items.forEachIndexed { index, item ->
-                    if (journal && fields != (item.group == "fields")) return@forEachIndexed
-                    key(item.group, item.key) {
-                        fun update(next: SettingItem) {
-                            items = items.toMutableList().also { it[index] = next }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (item.removed) {
-                                Text(item.name, Modifier.weight(1f), color = Soft)
-                                TextButton({ update(item.copy(removed = false)) }) { Text("Restore") }
-                            } else {
-                                OutlinedTextField(item.name, { update(item.copy(name = it)) },
-                                    Modifier.weight(1f), singleLine = true, shape = shape,
-                                    label = if (item.group == "fields") ({ Text(item.kind.replaceFirstChar { it.uppercase() }) }) else null,
-                                    placeholder = { Text(if (habits) "Habit name" else "Name") })
-                                Action(Icons.Outlined.RemoveCircleOutline, "Remove ${item.name}", Peach) {
-                                    if (original.choices.none { it.key == item.key }) {
-                                        items = items.filterNot { it.key == item.key }
-                                    } else update(item.copy(removed = true))
-                                }
+            if (journal && fields) Text("Mood and Listening to are built in. Add your own fields below.", color = Lavender)
+            items.forEachIndexed { index, item ->
+                if (journal && fields != (item.group == "fields")) return@forEachIndexed
+                key(item.group, item.key) {
+                    fun update(next: SettingItem) {
+                        items = items.toMutableList().also { it[index] = next }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (item.removed) {
+                            Text(item.name, Modifier.weight(1f), color = Soft)
+                            TextButton({ update(item.copy(removed = false)) }) { Text("Restore") }
+                        } else {
+                            OutlinedTextField(item.name, { update(item.copy(name = it)) },
+                                Modifier.weight(1f), singleLine = true, shape = shape,
+                                label = if (item.group == "fields") ({ Text(item.kind.replaceFirstChar { it.uppercase() }) }) else null,
+                                placeholder = { Text(if (habits) "Habit name" else "Name") })
+                            Action(Icons.Outlined.RemoveCircleOutline, "Remove ${item.name}", Peach) {
+                                if (original.choices.none { it.key == item.key }) {
+                                    items = items.filterNot { it.key == item.key }
+                                } else update(item.copy(removed = true))
                             }
                         }
-                        if (!item.removed && item.kind == "choice") {
-                            OutlinedTextField(item.options, { update(item.copy(options = it)) },
-                                Modifier.fillMaxWidth(), label = { Text("Options, comma separated") },
-                                placeholder = { Text("Low, Medium, High") }, shape = shape)
-                        }
+                    }
+                    if (!item.removed && item.kind == "choice") {
+                        OutlinedTextField(item.options, { update(item.copy(options = it)) },
+                            Modifier.fillMaxWidth(), label = { Text("Options, comma separated") },
+                            placeholder = { Text("Low, Medium, High") }, shape = shape)
                     }
                 }
-                val types = when {
-                    fields -> listOf("text", "choice", "checkbox")
-                    journal -> listOf("mood")
-                    else -> listOf("habit")
-                }
-                for (type in types) {
-                    TextButton({
-                        adding = true
-                        items = items + SettingItem("custom_${UUID.randomUUID()}", "", kind = type)
-                    }, enabled = when (type) {
-                        "mood" -> items.count { !it.removed && it.kind == "mood" } < 32
-                        "habit" -> items.count { !it.removed } < 12
-                        else -> items.count { !it.removed && it.group == "fields" } < 10
-                    }) {
-                        Icon(Icons.Outlined.Add, null)
-                        Text("Add " + if (journal || habits) type else "checkbox")
-                    }
-                }
-                if (!valid) Text(if (journal) "Keep 1–32 moods and up to 12 fields. Use unique, nonempty names and options (80 UTF-8 bytes each)." else "Use up to 12 unique names, each 1–80 UTF-8 bytes.", color = Peach)
             }
-        },
-        confirmButton = { Button({ save(original, items) }, enabled = valid && items != original.choices) { Text("Save") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } })
+            val types = when {
+                fields -> listOf("text", "choice", "checkbox")
+                journal -> listOf("mood")
+                else -> listOf("habit")
+            }
+            for (type in types) {
+                TextButton({
+                    adding = true
+                    items = items + SettingItem("custom_${UUID.randomUUID()}", "", kind = type)
+                }, enabled = when (type) {
+                    "mood" -> items.count { !it.removed && it.kind == "mood" } < 32
+                    "habit" -> items.count { !it.removed } < 12
+                    else -> items.count { !it.removed && it.group == "fields" } < 10
+                }) {
+                    Icon(Icons.Outlined.Add, null)
+                    Text("Add " + if (journal || habits) type else "checkbox")
+                }
+            }
+            if (!valid) Text(if (journal) "Keep 1–32 moods and up to 12 fields. Use unique, nonempty names and options (80 UTF-8 bytes each)." else "Use up to 12 unique names, each 1–80 UTF-8 bytes.", color = Peach)
+        }
+    }
 }

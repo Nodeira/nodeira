@@ -50,7 +50,11 @@ class Notebook(private val app: NotesApp) {
     @Volatile var profile = ""
         private set
     @Volatile private var retired = false
-    val bundled = app.assets.open("journal.json").bufferedReader().use { requireNotNull(PagePlugin.parse(it.readText())) }
+    val manifests = listOf("journal.json","habits.json").map { path ->
+        app.assets.open(path).bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonObject }
+    }.associateBy { it.text("id") }
+    val journal = manifests.getValue(JOURNAL)
+    val bundled = requireNotNull(PagePlugin.parse(journal.toString()))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val store by lazy { ReplicaStore(app, profile) }
     private val disk = Mutex()
@@ -87,6 +91,7 @@ class Notebook(private val app: NotesApp) {
                         null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Attachment"
                 val file = requireNotNull(app.contentResolver.openInputStream(uri)).use { assets.receive(id, it) }
                 val data = attachmentRecord(vault, folder, id, name, file)
+                if (onImage != null && data.attachment.text("kind") != "Image") throw SyncError("Choose a PNG, JPEG, GIF, WebP or BMP image.")
                 disk.withLock {
                     synchronized(this@Notebook) {
                         val before = state.value
@@ -203,11 +208,18 @@ class Notebook(private val app: NotesApp) {
 
     fun accountOrigin() = accountUrl
 
+    internal fun lastVault() = prefs.getString("lastVault:$profile","").orEmpty()
+
+    internal fun rememberVault(id: String) {
+        if (!retired && state.value.rows[id]?.current?.isVault == true && id != lastVault())
+            prefs.edit().putString("lastVault:$profile",id).apply()
+    }
+
     fun scan(code: String) = connect { code }
 
-    suspend fun exportAccount(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun exportAccount(uri: Uri, backupPassword: String? = null) = withContext(Dispatchers.IO) {
         val client = requireNotNull(transport)
-        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { client.exportAccount(it) }
+        requireNotNull(app.contentResolver.openOutputStream(uri, "wt")).use { client.exportAccount(it,backupPassword) }
     }
 
     suspend fun api(path:String, data:JsonObject?=null)=withContext(Dispatchers.IO){
@@ -383,7 +395,8 @@ class Notebook(private val app: NotesApp) {
     }
 
     @Synchronized fun saveSettings(vault: String, plugin: PagePlugin, items: List<SettingItem>): Boolean {
-        if (state.value.rows[vault]?.current?.plugins(bundled)?.get(plugin.id) != plugin) return false
+        val row = state.value.rows[vault] ?: return false
+        if (row.conflict || row.current.set("disabledPlugins", JsonArray(emptyList())).plugins(bundled)[plugin.id] != plugin) return false
         state.value = state.value.withSettings(vault, plugin, items)
         saveSoon()
         return true

@@ -1,5 +1,7 @@
 # Nodeira workspace design
 
+[Android screenshots and proposed mobile layout](android/README.md)
+
 [The design tokens](tokens.json) define the dark palette and dimensions in logical pixels. The React shell loads them as CSS variables. Use the same roles and proportions as the reference for future Craft desktop changes.
 
 ## Navigation

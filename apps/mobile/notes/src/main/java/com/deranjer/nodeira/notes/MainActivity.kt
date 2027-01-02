@@ -33,17 +33,6 @@ import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 
-val Ink = Color(0xFFF3F5F6)
-val Soft = Color(0xFFA4AEBC)
-val Mint = Color(0xFF78E2C1)
-val Night = Color(0xFF11151A)
-val Panel = Color(0xFF1B2129)
-val Edge = Color(0xFF303841)
-val Green = Color(0xFF193B35)
-val Peach = Color(0xFFFFC88D)
-val Lavender = Color(0xFFB5B6FF)
-val shape = RoundedCornerShape(17.dp)
-
 class MainActivity : PrivateActivity() {
     override fun onPause() {
         (application as NotesApp).book.persist()
@@ -55,8 +44,7 @@ class MainActivity : PrivateActivity() {
         enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val app = application as NotesApp
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Night,
-                surface = Panel, onSurface = Ink, onBackground = Ink, onPrimary = Night)) {
+            MaterialTheme(colorScheme = mobileColors) {
                 Surface(color = Night, modifier = Modifier.fillMaxSize()) {
                     PrivateContent {
                         val book by app.active.collectAsStateWithLifecycle()
@@ -104,9 +92,9 @@ class MainActivity : PrivateActivity() {
     }
     val scanner = rememberLauncherForActivityResult(ScanContract()) { it.contents?.let(book::scan) }
     var account by remember { mutableStateOf(false) }
-    if (account) AccountDialog(book) { account = false }
     var pairing by rememberSaveable { mutableStateOf(false) }
     val pair = { pairing = true }
+    if (account) AccountDialog(book,{ account=false; explainExport=true },{ account=false; pair() }) { account=false }
     if (pairing) AlertDialog(
         onDismissRequest = { pairing = false },
         title = { Text("Pair this phone") },
@@ -128,13 +116,22 @@ class MainActivity : PrivateActivity() {
         }
     }
     var collection by rememberSaveable{mutableStateOf("")}
-    var selected by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(book.lastVault()) }
     var opened by rememberSaveable { mutableStateOf("") }
     var draft by remember { mutableStateOf<JsonObject?>(null) }
     val vaults = state.rows.values.map { it.current }.filter { it.isVault }
     val vault = vaults.find { it.text("vault") == selected } ?: vaults.firstOrNull()
+    val activeId = vault?.text("vault")
+    LaunchedEffect(activeId) {
+        if (activeId != null) {
+            selected = activeId
+            book.rememberVault(activeId)
+        }
+    }
     val plugins = remember(vault) { vault?.plugins(book.bundled).orEmpty() }
     var settingsId by rememberSaveable { mutableStateOf("") }
+    var firstVault by rememberSaveable { mutableStateOf(false) }
+    if (firstVault) EditVault(book,null,{ firstVault=false }) { selected=it }
     if (vault != null) plugins[settingsId]?.let { plugin ->
         key(vault.text("vault"), settingsId) {
             PluginSettings(plugin, vault.text("name"), { settingsId = "" }) { original, items ->
@@ -163,6 +160,15 @@ class MainActivity : PrivateActivity() {
         draft = null
         book.retry()
     }
+    val screens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var profile by remember(book) { mutableStateOf<JsonObject?>(null) }
+    LaunchedEffect(book, ready, account, state.server) {
+        if (ready && !account && state.server.isNotEmpty())
+            profile = runCatching { book.api("auth/profile").jsonObject }.getOrNull()
+    }
+    val tabs: @Composable () -> Unit = {
+        if (vault != null) PageTabs(book, state, vault, opened) { opened = it; draft = null; trail = arrayListOf() }
+    }
     BackHandler(collection.isNotEmpty() || data != null || (calendar != null && daily != null)) {
         if (data != null) close() else if(calendar!=null)calendar=null else collection=""
     }
@@ -177,12 +183,12 @@ class MainActivity : PrivateActivity() {
                 }
             }
         }
-        if(ready&&vault!=null&&state.server.isNotEmpty())PageTabs(book,state,vault,opened,{opened=it;draft=null;trail=arrayListOf()})
         when {
             !ready -> CircularProgressIndicator(Modifier.padding(32.dp))
             state.server.isEmpty() -> PairScreen(busy, pair) { account = true }
             vault == null -> Column(Modifier.padding(24.dp)) {
-                Text("Create a vault on desktop to get started.")
+                Text("Create a vault to get started.")
+                Button({ firstVault=true }) { Text("New vault") }
                 TextButton(onClick = { account = true }) { Text("Account") }
             }
             data != null && row?.conflict != true && data.hiddenIn(vault.hiddenFolders()) -> {
@@ -192,8 +198,8 @@ class MainActivity : PrivateActivity() {
                     TextButton(onClick = ::close) { Text("Back") }
                 }
             }
-            row?.current?.isAttachment == true -> FileScreen(book, row, ::close, state, ::follow)
-            data != null -> Editor(book,state, data, plugins[data.pluginId], row, saving, issue != null, ::close, { settingsId = data.pluginId }, { history = true }, { book.trash(opened, true); close() }, book::edit, ::follow) {
+            row?.current?.isAttachment == true -> { tabs(); FileScreen(book, row, ::close, state, ::follow) }
+            data != null -> Editor(book,state, data, plugins[data.pluginId], row, saving, issue != null, ::close, { settingsId = data.pluginId }, { history = true }, { book.trash(opened, true); close() }, book::edit, ::follow, tabs) {
                 book.resolve(opened, it)
             }
             calendar != null && daily != null -> PluginCalendar(daily, state, vault, requireNotNull(calendar),
@@ -202,35 +208,34 @@ class MainActivity : PrivateActivity() {
                     calendar = day
                     opened = book.openPlugin(vault.text("vault"), daily, day)
                 })
-            collection.isNotEmpty()->CollectionScreen(collection,book,state,vault,{key->
-                state.rows[key]?.let{selected=it.current.text("vault");opened=key}
-            }){collection=""}
-            else -> Library(book, state, vaults, vault, busy, issue != null, showCollection={collection=it}, accountLogin = { account = true }, pair = pair, retry = book::retry,
-                exportRecovery = { explainExport = true }, showTrash = { trash = true }, trashFolder = { book.folderTrash(vault.text("vault"), it, true) },
-                onVault = { selected = it; calendar = null },
-                plugins = plugins,
-                onSettings = { settingsId = it.id },
-                onPlugin = { opened = book.openPlugin(vault.text("vault"), it, LocalDate.now()) },
-                onCalendar = { calendarId = it.id; calendar = LocalDate.now() },
-                onOpen = { opened = it },
-                onCreate = { folder, canvas ->
-                    val new = if (canvas) canvasPage(vault.text("vault"), folder) else note(vault.text("vault"), folder)
-                    draft = new
-                    opened = new.page.text("id")
-                })
+            else -> {
+                Box(Modifier.weight(1f)) {
+                    screens.SaveableStateProvider(vault.text("vault")) {
+                        Library(book, state, vaults, vault, busy, issue != null,
+                            collection = collection, profile = profile, tabs = tabs,
+                            accountLogin = { account = true }, retry = book::retry,
+                            showTrash = { trash = true },
+                            onVault = { selected = it; calendar = null },
+                            plugins = plugins,
+                            onSettings = { settingsId = it.id },
+                            onPlugin = { opened = book.openPlugin(vault.text("vault"), it, LocalDate.now()) },
+                            onCalendar = { calendarId = it.id; calendar = LocalDate.now() },
+                            onOpen = { opened = it; selected = state.rows[it]?.current?.text("vault") ?: selected },
+                            onCreate = { folder, canvas ->
+                                val new = if (canvas) canvasPage(vault.text("vault"), folder) else note(vault.text("vault"), folder)
+                                draft = new
+                                opened = new.page.text("id")
+                            })
+                    }
+                }
+                DestinationBar(collection) { collection = it }
+            }
         }
     }
 }
 
 @Composable fun Brand() {
-    Canvas(Modifier.size(27.dp)) {
-        val s = size.width
-        drawPath(Path().apply {
-            moveTo(s*.13f, s*.9f); lineTo(s*.13f, s*.1f)
-            lineTo(s*.87f, s*.9f); lineTo(s*.87f, s*.1f)
-        }, Mint, style = androidx.compose.ui.graphics.drawscope.Stroke(s*.14f,
-            cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
+    Image(androidx.compose.ui.res.painterResource(R.drawable.logo), "Nodeira", Modifier.size(32.dp))
 }
 
 @Composable fun PairScreen(busy: Boolean, pair: () -> Unit, signIn: () -> Unit) {
@@ -261,7 +266,7 @@ class MainActivity : PrivateActivity() {
 
 @Composable fun Library(
     book: Notebook, state: Replica, vaults: List<JsonObject>, vault: JsonObject, busy: Boolean, offline: Boolean,
-    exportRecovery: () -> Unit, showTrash: () -> Unit, trashFolder: (String) -> Unit, showCollection:(String)->Unit, accountLogin: () -> Unit, pair: () -> Unit, retry: () -> Unit, onVault: (String) -> Unit,
+    showTrash: () -> Unit, collection: String, profile: JsonObject?, tabs: @Composable () -> Unit, accountLogin: () -> Unit, retry: () -> Unit, onVault: (String) -> Unit,
     plugins: Map<String, PagePlugin>, onPlugin: (PagePlugin) -> Unit,
     onSettings: (PagePlugin) -> Unit, onCalendar: (PagePlugin) -> Unit, onOpen: (String) -> Unit, onCreate: (String?, Boolean) -> Unit
 ) {
@@ -276,11 +281,53 @@ class MainActivity : PrivateActivity() {
     LaunchedEffect(hidden, folder) { if (folder in hidden) folder = null }
     var manage by rememberSaveable(id) { mutableStateOf(false) }
     val owner = state.rows.getValue(id)
-    if (manage) FolderManager(book, owner, folder, { manage = false }) {
+    if (manage) FolderManager(book, state, owner, folder, { manage = false }) {
         folder = it
         pins = false
         query = ""
         manage = false
+    }
+    var editingVault by remember { mutableStateOf<JsonObject?>(null) }
+    var newVault by rememberSaveable { mutableStateOf(false) }
+    var managePlugins by rememberSaveable { mutableStateOf(false) }
+    if (newVault || editingVault!=null) EditVault(book,editingVault,{ newVault=false; editingVault=null },onVault)
+    var configuring by rememberSaveable { mutableStateOf("") }
+    if (managePlugins) {
+        val plugin = remember(vault,configuring) {
+            vault.set("disabledPlugins",JsonArray(emptyList())).plugins(book.bundled)[configuring]
+        }
+        if (plugin==null) PluginManager(book,vault,{ managePlugins=false }) { configuring=it.id }
+        else PluginSettings(plugin,vault.text("name"),{ configuring="" }) { original, items ->
+            if(book.saveSettings(id,original,items)) configuring=""
+        }
+    }
+    if (menu) ActionSheet("Vaults",{ menu=false }) {
+        vaults.forEach { v ->
+            val vaultId = v.text("vault")
+            val excluded = v.hiddenFolders()
+            val count = state.rows.values.count { it.current.run {
+                isNote && text("vault")==vaultId && !isTaskPage && !hiddenIn(excluded)
+            } }
+            Row(Modifier.fillMaxWidth().background(if(v==vault) Green else Panel,shape),
+                verticalAlignment=Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable { menu=false; onVault(vaultId) }.padding(14.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Icon(vaultGlyphs[v.text("icon")] ?: Icons.Outlined.Folder,null,tint=Mint)
+                    Column(Modifier.weight(1f)) {
+                        Text(v.text("name"),style=MaterialTheme.typography.titleMedium)
+                        Text(if(count==1) "1 note" else "$count notes",color=Soft,style=MaterialTheme.typography.bodySmall)
+                    }
+                    if(v==vault) Icon(Icons.Outlined.Check,"Selected",tint=Mint)
+                }
+                Action(Icons.Outlined.Edit,"Edit "+v.text("name")) { menu=false; editingVault=v }
+            }
+        }
+        OutlinedButton({ menu=false; newVault=true },Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Add,null); Text("New vault") }
+        SectionLabel(vault.text("name"))
+        MenuLine(Icons.Outlined.FolderCopy,"Folders & files","Move, rename and reorder") { menu=false; manage=true }
+        MenuLine(Icons.Outlined.Extension,"Plugins") { menu=false; managePlugins=true }
+        MenuLine(Icons.Outlined.DeleteOutline,"Trash") { menu=false; showTrash() }
+        MenuLine(Icons.Outlined.ManageAccounts,"Account settings") { menu=false; accountLogin() }
     }
     var moving by remember(id) { mutableStateOf<JsonObject?>(null) }
     var moveFailed by remember { mutableStateOf(false) }
@@ -294,7 +341,10 @@ class MainActivity : PrivateActivity() {
     if (moveFailed) AlertDialog(onDismissRequest = { moveFailed = false }, text = { Text("This item changed. Select it again to move it.") },
         confirmButton = { TextButton(onClick = { moveFailed = false }) { Text("OK") } })
     var kind by rememberSaveable(id){mutableStateOf("All")}
-    val notes = remember(state, id, folder, pins, query, files,kind) {
+    val destinations = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var filters by remember { mutableStateOf(false) }
+    val notesList = key(id, pins, folder, query, files, kind) { rememberLazyListState() }
+    val notes = remember(state, id, folder, pins, query, files, kind) {
         state.rows.values.filter { row ->
             val item = row.current
             (row.conflict||!item.isTaskPage&&!item.quick(vault))&&
@@ -309,47 +359,40 @@ class MainActivity : PrivateActivity() {
                 .thenByDescending { it.current.pin }.thenByDescending { it.rev }
         )
     }
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                Brand()
-                Box(Modifier.weight(1f)) {
-                    Row(Modifier.clickable { menu = true }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(vault.text("name"), Modifier.weight(1f, false), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                        Icon(Icons.Outlined.KeyboardArrowDown, "Switch vault", tint = Soft)
-                    }
-                    DropdownMenu(menu, { menu = false }) {
-                        vaults.forEach { v ->
-                            DropdownMenuItem(text = { Text(v.text("name")) }, onClick = { onVault(v.text("vault")); menu = false },
-                                leadingIcon = { Icon(Icons.Outlined.Folder, null, tint = if (v == vault) Mint else Soft) })
-                        }
-                        HorizontalDivider()
-                        DropdownMenuItem(text = { Text("Trash") }, onClick = { menu = false; showTrash() })
-                        folder?.let { selectedFolder ->
-                            DropdownMenuItem(text = { Text("Move selected folder to Trash") }, onClick = {
-                                menu = false; trashFolder(selectedFolder); folder = null
-                            })
-                        }
-                        val privacy = LocalAppLock.current
-                        if (privacy.lockEnabled) DropdownMenuItem(text = { Text("Lock now") },
-                            onClick = { menu = false; privacy.lockNow() })
-                        DropdownMenuItem(text = { Text(if (privacy.lockEnabled) "Disable app lock" else "Enable app lock") },
-                            onClick = { menu = false; privacy.changeLock() })
-                        DropdownMenuItem(text = { Text("Export recovery copy") }, onClick = { menu = false; exportRecovery() })
-                        DropdownMenuItem(text = { Text("Account") }, onClick = { menu = false; accountLogin() })
-                        DropdownMenuItem(text = { Text("Pair this device again") }, onClick = { menu = false; pair() })
-                    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Brand()
+            Box(Modifier.weight(1f)) {
+                Row(Modifier.clickable { menu = true }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(vaultGlyphs[vault.text("icon")] ?: Icons.Outlined.Folder,null,Modifier.padding(end=6.dp).size(20.dp),tint=Mint)
+                    Text(vault.text("name"), Modifier.weight(1f, false), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Icon(Icons.Outlined.KeyboardArrowDown, "Switch vault", tint = Soft)
                 }
-                val waiting = state.rows.values.any { it.dirty && !it.conflict }
-                val label = when { offline -> "Offline"; busy -> "Syncing"; waiting -> "Pending"; else -> "Synced" }
+            }
+            val waiting = state.rows.values.any { it.dirty && !it.conflict }
+            val label = when { offline -> "Offline"; busy -> "Syncing"; waiting -> "Pending"; else -> "Synced" }
+            val status = when {
+                offline -> Icons.Outlined.CloudOff
+                busy || waiting -> Icons.Outlined.Sync
+                else -> Icons.Outlined.CloudDone
+            }
+            val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+            if (width < 390 || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) {
+                Action(status, "$label. Sync now", if (offline || waiting) Peach else Mint, retry)
+            } else {
                 TextButton(onClick = retry) {
-                    Icon(if (offline) Icons.Outlined.CloudOff else if (busy || waiting) Icons.Outlined.Sync else Icons.Outlined.CloudDone, "Sync now", Modifier.size(18.dp))
+                    Icon(status, "Sync now", Modifier.size(18.dp))
                     Text(label, Modifier.padding(start = 6.dp), fontSize = 13.sp)
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Quick Notes","Tasks","Reminders").forEach{OutlinedButton({showCollection(it)}){Text(it)}}
+            tabs()
+            AccountButton(profile, accountLogin)
+        }
+        if (collection.isNotEmpty()) {
+            destinations.SaveableStateProvider(collection) {
+                CollectionScreen(collection, book, state, vault, onOpen)
             }
+        } else {
             val release by book.releaseCode.collectAsStateWithLifecycle()
             val dismissed by book.dismissedRelease.collectAsStateWithLifecycle()
             release?.takeUnless { it == dismissed }?.let { code ->
@@ -362,69 +405,69 @@ class MainActivity : PrivateActivity() {
                     TextButton(onClick = { book.dismissedRelease.value = code }) { Text("Later") }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (files) "Files" else "Notes", fontWeight = FontWeight.Bold, fontSize = 36.sp, letterSpacing = (-1).sp)
-                Text(notes.size.toString(), Modifier.padding(start = 12.dp).background(Panel, CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 4.dp), color = Soft, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
-                plugins[JOURNAL]?.takeIf { !files && it.daily }?.let { journal ->
-                    Row(Modifier.clip(CircleShape).background(Lavender.copy(alpha = .12f)),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { onPlugin(journal) }, contentPadding = PaddingValues(horizontal = 13.dp)) {
-                        Text("Today’s journal", color = Lavender)
-                    }
-                    VerticalDivider(Modifier.height(20.dp), color = Lavender.copy(alpha = .3f))
-                    Action(Icons.Outlined.CalendarMonth, "Journal calendar", Lavender) { onCalendar(journal) }
+            ScreenTitle(if (files) "Files" else "Notes", notes.size) {
+                ImportMenu(book, id, folder, { onCreate(folder, it) }) { files = true; kind = "All"; pins = false; query = "" }
+            }
+            SearchBar(query, if (files) "Search files" else "Search notes", { query = it }) {
+                Action(Icons.Outlined.Tune, "Filter notes", if (pins || files || folder != null || kind != "All") Mint else Soft) { filters = true }
+            }
+            if (filters) ActionSheet("Filter library", { filters = false }) {
+                Options(listOf("Notes", "Files"), if (files) "Files" else "Notes") { files = it == "Files"; kind = "All" }
+                SectionLabel("Type")
+                Options(if (files) listOf("All") + state.rows.values.map { it.current }
+                    .filter { it.text("vault") == id && it.isAttachment }.map { it.attachment.text("kind") }.distinct()
+                    else listOf("All","Note","Canvas","Plugin"), kind) { kind = it }
+                Filter("Pinned only", pins, Icons.Outlined.PushPin) { pins = !pins }
+                OutlinedButton({ filters = false; manage = true }) {
+                    Icon(Icons.Outlined.FolderOpen, null)
+                    Text(if (owner.conflict) "Review folders" else "Choose or manage folders", Modifier.padding(start = 8.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    OutlinedButton({ kind = "All"; files = false; pins = false; folder = null }) { Text("Reset") }
+                    Spacer(Modifier.width(8.dp))
+                    Button({ filters = false }) { Text("Done") }
+                }
+            }
+            if (pins || folder != null || kind != "All" || files || owner.conflict) {
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (owner.conflict) Filter("Review folders", true) { manage = true }
+                    if (files) Filter("Files", true, Icons.Outlined.Close) { files = false; kind = "All" }
+                    if (pins) Filter("Pinned", true, Icons.Outlined.Close) { pins = false }
+                    if (kind != "All") Filter(kind, true, Icons.Outlined.Close) { kind = "All" }
+                    folders.find { it.text("id") == folder }?.let { f ->
+                        Filter(f.text("name"), true, Icons.Outlined.Close) { folder = null }
                     }
                 }
             }
-            if (!files) plugins.values.filter { it.reviewSettings }.forEach { plugin ->
-                TextButton({ onSettings(plugin) }) { Text("Review ${plugin.name} settings", color = Peach) }
-            }
-            val extra = plugins.values.filterNot { it.id == JOURNAL && it.daily }
-            if (!files && extra.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    extra.forEach { plugin ->
-                        Row(Modifier.clip(CircleShape).background(Panel), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { onPlugin(plugin) }) {
-                                Icon(if (plugin.daily) Icons.Outlined.Today else Icons.Outlined.Add,
-                                    null, Modifier.size(18.dp), tint = Lavender)
-                                Text(plugin.name, Modifier.padding(start = 6.dp), color = Lavender)
-                            }
-                            if (plugin.daily) {
-                                VerticalDivider(Modifier.height(20.dp), color = Edge)
-                                Action(Icons.Outlined.CalendarMonth, "${plugin.name} calendar", Lavender) { onCalendar(plugin) }
-                            }
-                            if (plugin.choices.isNotEmpty()) {
-                                Action(Icons.Outlined.Settings, "${plugin.name} settings", Lavender) { onSettings(plugin) }
+            key(id, pins, folder, query, files, kind) {
+                LazyColumn(state = notesList, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!files && plugins.isNotEmpty()) item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            plugins.values.sortedBy { it.id != JOURNAL }.forEach { plugin ->
+                                val journal = plugin.id == JOURNAL && plugin.daily
+                                Row(Modifier.clip(CircleShape).background(if (journal) Lavender.copy(alpha = .12f) else Panel),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { onPlugin(plugin) }) {
+                                        Text(if (journal) "Today’s journal" else plugin.name, color = Lavender)
+                                    }
+                                    if (plugin.daily) {
+                                        VerticalDivider(Modifier.height(20.dp), color = Edge)
+                                        Action(Icons.Outlined.CalendarMonth, "${plugin.name} calendar", Lavender) { onCalendar(plugin) }
+                                    }
+                                    if (!journal && plugin.choices.isNotEmpty()) {
+                                        Action(Icons.Outlined.Settings, "${plugin.name} settings", Lavender) { onSettings(plugin) }
+                                    }
+                                }
                             }
                         }
+                        plugins.values.filter { it.reviewSettings }.forEach { plugin ->
+                            TextButton({ onSettings(plugin) }) { Text("Review ${plugin.name} settings", color = Peach) }
+                        }
                     }
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().background(Panel, shape).padding(horizontal = 14.dp).height(52.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Search, null, tint = Soft)
-                BasicTextField(query, { query = it }, Modifier.weight(1f).padding(start = 10.dp),
-                    textStyle = TextStyle(color = Ink, fontSize = 16.sp), singleLine = true, cursorBrush = SolidColor(Mint),
-                    decorationBox = { field -> Box { if (query.isEmpty()) Text(if (files) "Search files" else "Search this vault", color = Soft); field() } })
-                if (query.isNotEmpty()) Action(Icons.Outlined.Close, "Clear") { query = "" }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Filter(if (owner.conflict) "Review folders" else "Folders", owner.conflict, Icons.Outlined.FolderOpen) { manage = true }
-                Filter("All notes", !files && !pins && folder == null) { kind="All"; files = false; pins = false; folder = null }
-                Filter("Files", files, Icons.Outlined.AttachFile) { files = !files; kind="All"; pins = false }
-                Filter("Pinned", pins, Icons.Outlined.PushPin) { kind="All"; files = false; pins = true; folder = null }
-                folders.filterNot{it.text("id")==vault.inbox()&&state.rows.values.none{r->r.current.obj("entry").text("folder")==vault.inbox()&&!r.current.quick(vault)}}.forEach { f ->
-                    Filter(f.text("name"), folder == f.text("id"), Icons.Outlined.Folder) { folder = f.text("id").takeUnless { it == folder }; pins = false }
-                }
-            }
-            Options(if(files)listOf("All")+state.rows.values.map{it.current}.filter{it.text("vault")==id&&it.isAttachment}.map{it.attachment.text("kind")}.distinct() else listOf("All","Note","Canvas","Plugin"),kind){kind=it}
-            if (notes.isEmpty()) Text(if (query.isNotBlank()) "No matches" else if (files) "No files here yet" else "No notes here yet", Modifier.padding(vertical = 28.dp), color = Soft)
-            key(id, pins, folder, query, files) {
-                LazyColumn(contentPadding = PaddingValues(bottom = 108.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (notes.isEmpty()) item {
+                        EmptyView(Icons.Outlined.Search, if (query.isNotBlank()) "No matches" else if (files) "No files here yet" else "No notes here yet",
+                            if (query.isNotBlank()) "Try a different search or filter." else "Use New to add something here.")
+                    }
                     items(notes, key = { it.current.page.text("id") }) { row ->
                         val data = row.current
                         val name = folders.find { it.text("id") == data.obj("entry").text("folder") }?.text("name")
@@ -436,15 +479,6 @@ class MainActivity : PrivateActivity() {
                     }
                 }
             }
-        }
-        Row(Modifier.align(Alignment.BottomEnd).padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ImportMenu(book, id, folder) { files = true; pins = false; query = "" }
-            FloatingActionButton(onClick = { onCreate(folder, true) }, containerColor = Panel, contentColor = Mint) {
-                Icon(Icons.Outlined.Gesture, "New canvas")
-            }
-            ExtendedFloatingActionButton(onClick = { onCreate(folder, false) },
-            containerColor = Mint, contentColor = Night,
-            icon = { Icon(Icons.Outlined.Add, "New note") }, text = { Text("New note", fontWeight = FontWeight.SemiBold) })
         }
     }
 }
@@ -466,9 +500,9 @@ class MainActivity : PrivateActivity() {
     val summary = plugin?.summary(data).orEmpty()
     val tint = when { daily -> Lavender; tasks.isNotEmpty() -> Peach; else -> Mint }
     val preview = if (data.isAttachment) data.attachment.text("kind") else data.blocks.map { it.words }.filter { it.isNotBlank() }.joinToString("  ").trim()
-    Column(Modifier.fillMaxWidth().clip(shape).background(Panel).clickable(onClick = click).padding(17.dp)) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(Panel).clickable(onClick = click).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(when { data.isCanvasPage -> Icons.Outlined.Gesture; daily -> Icons.Outlined.CalendarToday; tasks.isNotEmpty() -> Icons.Outlined.Checklist; else -> Icons.Outlined.Description },
+            Icon(when { data.isCanvasPage -> Icons.Outlined.Dashboard; daily -> Icons.Outlined.CalendarToday; tasks.isNotEmpty() -> Icons.Outlined.Checklist; else -> Icons.Outlined.Description },
                 null, Modifier.size(17.dp), tint = tint)
             Text(folder, Modifier.padding(start = 7.dp).weight(1f), color = tint, fontSize = 13.sp, maxLines = 1)
             if (row.conflict) Text("Review edits", color = Peach)
@@ -476,7 +510,7 @@ class MainActivity : PrivateActivity() {
             if (data.pin) Icon(Icons.Outlined.PushPin, "Pinned", Modifier.size(18.dp), tint = Mint)
             if (!row.conflict) Action(Icons.AutoMirrored.Outlined.DriveFileMove, "Move " + data.page.text("title"), Soft, move)
         }
-        Spacer(Modifier.height(9.dp))
+
         val title = data.page.text("title")
         Text(title.ifBlank { preview.ifBlank { if (data.isCanvasPage) "Untitled canvas" else "Untitled" } }, fontSize = 19.sp, maxLines = 1, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
         if (summary.isNotEmpty()) Text(summary,

@@ -34,11 +34,7 @@ internal fun explorerOrder(folders: List<JsonObject>): Comparator<Row> {
         groups[id]?.forEach { stack.add(it.text("id")) }
     }
     return compareByDescending<Row> { order[it.current.obj("entry").text("folder")] ?: -1 }
-        .thenBy {
-            val position = it.current.page.obj("properties")["treePosition"] as? JsonPrimitive
-            position?.takeUnless { value -> value.isString }?.longOrNull
-                ?.takeIf { rank -> rank in -9007199254740991L..9007199254740991L } ?: Long.MAX_VALUE
-        }.thenBy { it.current.page.text("id") }
+        .thenBy { it.rank() ?: Long.MAX_VALUE }.thenBy { it.current.page.text("id") }
 }
 
 internal fun Map<String, JsonObject>.acceptsParent(id: String, target: String): Boolean {
@@ -123,8 +119,7 @@ internal fun Row.mergeVault(rev: Long, remote: JsonObject): Row {
         if (proposed.acceptsParent(id, proposed.getValue(id).text("parent"))) tree[id] = proposed.getValue(id)
         else review[id] = (review[id] ?: buildJsonObject {}).set("parent", parent)
     }
-    val merged = mergeSettings(remote.set("folders", JsonArray(tree.values.toList())))
-    return Row(rev, remote, merged, review.isNotEmpty(), review)
+    return mergeOrganization(rev, remote, remote.set("folders", JsonArray(tree.values.toList())), review)
 }
 
 internal fun Replica.chooseFolder(vault: String, expected: Row, id: String, phone: Boolean): Replica {
@@ -138,5 +133,5 @@ internal fun Replica.chooseFolder(vault: String, expected: Row, id: String, phon
     }
     val remaining = expected.folderChoices - id
     val data = expected.current.set("folders", JsonArray(tree.values.toList()))
-    return copy(rows = rows + (vault to expected.copy(current = data, conflict = remaining.isNotEmpty(), folderChoices = remaining)))
+    return copy(rows = rows + (vault to expected.copy(current = data, conflict = remaining.isNotEmpty() || expected.vaultChoices.isNotEmpty(), folderChoices = remaining)))
 }

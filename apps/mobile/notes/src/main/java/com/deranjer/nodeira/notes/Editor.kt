@@ -8,6 +8,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -27,7 +28,7 @@ import kotlinx.serialization.json.*
 
 @Composable fun ColumnScope.Editor(
     book: Notebook, state: Replica, data: JsonObject, plugin: PagePlugin?, row: Row?, saving: Boolean, offline: Boolean, close: () -> Unit,
-    settings: () -> Unit, history: () -> Unit, trash: () -> Unit, save: (JsonObject) -> Boolean, open: (String) -> Unit, resolve: (Boolean) -> Unit
+    settings: () -> Unit, history: () -> Unit, trash: () -> Unit, save: (JsonObject) -> Boolean, open: (String) -> Unit, tabs: @Composable () -> Unit, resolve: (Boolean) -> Unit
 ) {
     val page = data.page
     val blocks = data.blocks
@@ -39,6 +40,19 @@ import kotlinx.serialization.json.*
     var review by remember { mutableStateOf(false) }
     var cursor by remember { mutableIntStateOf(0) }
     var selection by remember(id){mutableStateOf(TextRange.Zero)}
+    val clipboard = androidx.compose.ui.platform.LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
+    var selecting by remember(id) { mutableStateOf("") }
+    val rangeSection = if (selecting.isEmpty()) null else blocks.section(blocks.indexOfFirst { it.text("id") == selecting })
+    val currentIndex = blocks.indexOfFirst { it.text("id") == active }
+    val toolIndex = if (currentIndex >= 0) currentIndex else blocks.indexOfFirst { it.editable }
+    fun startRange() {
+        val index = if (blocks.section(toolIndex) != null) toolIndex else blocks.indexOfFirst { it.editable && it.text("kind") != "core.code" }
+        val section = blocks.section(index) ?: return
+        val offset = section.start(index)
+        val local = if (currentIndex == index) selection else TextRange.Zero
+        selection = if (local.collapsed) TextRange(0, section.text.length) else TextRange(offset+local.min, offset+local.max)
+        selecting = section.items.first().text("id")
+    }
     var menuFor by remember(id){mutableStateOf("")}
     var slash by remember(id){mutableStateOf(false)}
     val numbers=remember(blocks){numbers(blocks)}
@@ -96,8 +110,8 @@ import kotlinx.serialization.json.*
                 key=="literal"->update(index,current.rewrite("/"))
                 key in extraKinds->{
                     val list=blocks.toMutableList()
-                    val at=if(current.words.isEmpty())index else index+1
-                    list.add(at,figure(key,pdf))
+                    val at = if (current.words.isEmpty() && current.schedule == null) index else index+1
+                    if (at == index) list[at] = figure(key,pdf) else list.add(at,figure(key,pdf))
                     if(list.getOrNull(at+1)?.editable!=true)list.add(at+1,block())
                     edit(data.withBlocks(list))
                     cursor=0
@@ -119,6 +133,7 @@ import kotlinx.serialization.json.*
             row.dirty || offline -> "On this device"
             else -> "Synced"
         }, Modifier.weight(1f), fontSize = 14.sp, color = Soft)
+        tabs()
         if (plugin != null && plugin.choices.isNotEmpty()) {
             Action(Icons.Outlined.Settings, "${plugin.name} settings", Lavender, settings)
         }
@@ -126,6 +141,7 @@ import kotlinx.serialization.json.*
         Box {
             Action(Icons.Outlined.MoreVert, "Note actions", Soft) { menu = true }
             DropdownMenu(menu, { menu = false }) {
+                if (!standalone) DropdownMenuItem(text = { Text("Select across blocks") }, onClick = { menu = false; startRange() })
                 DropdownMenuItem(text={Text("Set reminder")},onClick={menu=false;alarm=true})
                 DropdownMenuItem(text = { Text(if (data.pin) "Unpin" else "Pin") }, onClick = { menu = false; edit(data.togglePin()) })
                 DropdownMenuItem(text = { Text("Page links") }, onClick = { menu = false; links = true })
@@ -133,7 +149,7 @@ import kotlinx.serialization.json.*
                 if (row != null && !row.conflict) DropdownMenuItem(text = { Text("Move to Trash") }, onClick = { menu = false; trash() })
             }
         }
-        TextButton(onClick = close) { Text("Done", fontSize = 16.sp) }
+        OutlinedButton(onClick = close) { Text("Done") }
     }
     if (row?.conflict == true) {
         TextButton({ review = true }, Modifier.padding(horizontal = 14.dp)) { Text("Another device edited this note • Compare", color = Peach) }
@@ -153,7 +169,14 @@ import kotlinx.serialization.json.*
                 dismissButton = { TextButton({ review = false; resolve(true) }) { Text("Keep phone") } })
         }
     }
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 23.dp)) {
+    if (rangeSection != null) {
+        RangeEditor(data, rangeSection, selection, { edit(it) }) { at, pos ->
+            selecting = ""
+            cursor = pos
+            focus = blocks[at].text("id")
+        }
+    } else Column(Modifier.weight(1f).fillMaxWidth().then(if (standalone) Modifier else
+        Modifier.verticalScroll(rememberScrollState())).padding(horizontal = if (standalone) 10.dp else 18.dp)) {
         Spacer(Modifier.height(12.dp))
         BasicTextField(title, { edit(data.withPage(page.set("title", it)), "title") },
             Modifier.fillMaxWidth().focusRequester(titleFocus).onFocusChanged { if (it.isFocused) active = "" },
@@ -200,9 +223,11 @@ import kotlinx.serialization.json.*
                     val checked = item.obj("props").text("checked") == "true"
                     val decoration=item.obj("props").text("decoration")
                     val callout=decoration=="callout"
+                    if (kind == "core.heading" && index > 0) Spacer(Modifier.height(10.dp))
+                    if (kind == "core.check") TaskFlag(data, index, bulk = true) { edit(it) }
                     Row(Modifier.fillMaxWidth().padding(start=(item.depth*18).dp)
-                        .then(if(callout)Modifier.background(Panel,shape).padding(10.dp)else Modifier)) {
-                        if(decoration=="quote")Text("▏",color=Mint,fontSize=24.sp)
+                        .then(if(callout) Modifier.background(Panel,shape).padding(10.dp) else if (decoration == "quote") Modifier.height(IntrinsicSize.Min) else Modifier)) {
+                        if (decoration == "quote") Box(Modifier.padding(end = 10.dp).width(3.dp).fillMaxHeight().background(Mint, shape))
                         if (kind == "core.check") {
                             Checkbox(checked, { on ->
                                 val changed = item.checkItem(on)
@@ -210,6 +235,30 @@ import kotlinx.serialization.json.*
                             }, Modifier.size(38.dp))
                         }
                         if (kind == "core.bullet") Text(if(item.numbered)"${numbers[index]}.  " else "•  ", Modifier.padding(top = 5.dp), color = Mint)
+                        fun copyText() {
+                            val range = value.selection
+                            if (!range.collapsed) clipboard.putLines(listOf(item.sliceRuns(range.min, range.max)))
+                        }
+                        fun replaceText(lines: Lines) {
+                            val range = value.selection
+                            if (kind == "core.code") {
+                                val text = body.replaceRange(range.min, range.max, lines.plain)
+                                if (edit(data.editBlock(index, text))) value = TextFieldValue(text, TextRange(range.min + lines.plain.length))
+                                return
+                            }
+                            val section = TextSection(index, listOf(item))
+                            val next = section.replace(data, range.min, range.max, lines) ?: return
+                            if (edit(next)) {
+                                val last = index + lines.lastIndex
+                                cursor = lines.last().sumOf { it.text("text").length } + if (lines.size == 1) range.min else 0
+                                focus = next.blocks[last].text("id")
+                            }
+                        }
+                        fun pasteText() { clipboard.lines()?.let(::replaceText) }
+                        fun cutText() {
+                            if (!value.selection.collapsed) { copyText(); replaceText(listOf(emptyList())) }
+                        }
+                        ClipboardActions(::copyText, ::cutText, ::pasteText) {
                         BasicTextField(value, { input ->
                             if(value.text.isEmpty() && input.text=="/" && kind!="core.code" && input.composition==null){
                                 slash=true
@@ -232,7 +281,15 @@ import kotlinx.serialization.json.*
                                 }
                             }
                         }, Modifier.weight(1f).focusRequester(target).onPreviewKeyEvent { event ->
-                            event.type == KeyEventType.KeyDown && event.key == Key.Backspace &&
+                            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) when(event.key) {
+                                Key.C -> { copyText(); true }
+                                Key.X -> { cutText(); true }
+                                Key.V -> { pasteText(); true }
+                                Key.A -> { startRange(); true }
+                                Key.Z -> { changes.step(data, event.isShiftPressed)?.let(save); true }
+                                Key.Y -> { changes.step(data, true)?.let(save); true }
+                                else -> false
+                            } else event.type == KeyEventType.KeyDown && event.key == Key.Backspace &&
                                 value.selection == TextRange.Zero && value.composition == null && join(index)
                         }.onFocusChanged { if (it.isFocused) {active = bid;selection=value.selection} }
                             .padding(vertical = 5.dp).heightIn(min = 28.dp),
@@ -248,18 +305,14 @@ import kotlinx.serialization.json.*
                                 if (value.text.isEmpty() && blocks.size == 1) Text("Start writing…", color = Soft, fontSize = 18.sp)
                                 field()
                             } })
-                    }
-                    if(kind=="core.check")Row(verticalAlignment=Alignment.CenterVertically){TaskFlag(data,index){edit(it)}}
-                    if(active==bid && !selection.collapsed && kind!="core.code"){
-                        androidx.compose.ui.window.Popup(alignment=Alignment.BottomCenter){
-                            Surface(shape=shape,color=Panel,shadowElevation=6.dp) {
-                                Row(Modifier.horizontalScroll(rememberScrollState())){InlineTools(item,selection){update(index,it)}}
-                            }
                         }
+                        if (kind == "core.check") TaskFlag(data, index) { edit(it) }
                     }
                     LaunchedEffect(focus, bid) {
                         if (bid == focus) {
                             value = TextFieldValue(body, TextRange(cursor.coerceIn(0, body.length)))
+                            active = bid
+                            selection = value.selection
                             target.requestFocus()
                             focus = ""
                         }
@@ -272,21 +325,43 @@ import kotlinx.serialization.json.*
             if (last == null) insert(false) else { focus = last.text("id"); cursor = last.words.length }
         })
     }
+    if (!standalone && rangeSection == null && currentIndex >= 0 && !selection.collapsed && blocks[currentIndex].text("kind") != "core.code") {
+        Row(Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState())) {
+            InlineTools(blocks[currentIndex], selection) { update(currentIndex, it) }
+        }
+    }
     HorizontalDivider(color = Edge)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+    Row(Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
+        if (!standalone && rangeSection == null && toolIndex >= 0) {
+            val selected = blocks[toolIndex]
+            Action(Icons.Outlined.TextFormat, "Block commands", Mint) { slash = false; menuFor = selected.text("id") }
+            Action(Icons.Outlined.SelectAll, "Select across blocks", onClick = ::startRange)
+            Action(Icons.Outlined.CheckBox, "Checklist", Mint) {
+                if (currentIndex < 0 || selected.schedule != null) insert(true)
+                else selected.blockFormat(if (selected.text("kind") == "core.check") "paragraph" else "check")
+                    ?.let { update(toolIndex, it) }
+            }
+            Action(Icons.AutoMirrored.Outlined.FormatListBulleted, "Bullet list") {
+                selected.blockFormat(if (selected.text("kind") == "core.bullet" && !selected.numbered) "paragraph" else "bullet")
+                    ?.let { update(toolIndex, it) }
+            }
+            Action(Icons.Outlined.Title, "Heading") {
+                selected.blockFormat(if (selected.text("kind") == "core.heading") "paragraph" else "h2")
+                    ?.let { update(toolIndex, it) }
+            }
+            VerticalDivider(Modifier.height(22.dp), color = Edge)
+        }
         IconButton(enabled = changes.canUndo(data), onClick = { changes.step(data, false)?.let(save) }) {
             Icon(Icons.AutoMirrored.Outlined.Undo, "Undo")
         }
         IconButton(enabled = changes.canRedo(data), onClick = { changes.step(data, true)?.let(save) }) {
             Icon(Icons.AutoMirrored.Outlined.Redo, "Redo")
         }
-        if (!standalone) Action(Icons.Outlined.Add, "Add paragraph") { insert(false) }
-        if (!standalone) Action(Icons.Outlined.CheckBox, "Add task", Mint) { insert(true) }
-        val index = blocks.indexOfFirst { it.text("id") == active }
+        if (!standalone && rangeSection == null) Action(Icons.Outlined.Add, "Add paragraph") { insert(false) }
+        val index = if (rangeSection == null) currentIndex else -1
         if (index >= 0) {
             val current=blocks[index]
-            Action(Icons.Outlined.TextFormat,"Block commands"){slash=false;menuFor=active}
             if(current.text("kind")=="core.code"){
                 var languages by remember {mutableStateOf(false)}
                 Box{
@@ -301,7 +376,7 @@ import kotlinx.serialization.json.*
                     }
                 }
             }
-            if(index>0 && data.joinPrevious(index)!=null)TextButton({join(index)}){Text("Join previous")}
+            if(index>0 && data.joinPrevious(index)!=null) Action(Icons.Outlined.Merge, "Join previous") { join(index) }
         }
         if (index >= 0 && blocks[index].words.isBlank() && blocks.count { it.editable } > 1) {
             Action(Icons.Outlined.Remove, "Remove blank block") {
@@ -313,7 +388,7 @@ import kotlinx.serialization.json.*
             }
         }
         Spacer(Modifier.width(10.dp))
-        Text(if (standalone) "Canvas" else "${blocks.size} " + if (blocks.size == 1) "block" else "blocks", color = Soft, fontSize = 13.sp)
+        if (standalone) Text("Pinch to zoom · Drag to move", color = Soft, fontSize = 13.sp)
     }
 }
 

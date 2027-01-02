@@ -46,9 +46,9 @@ private fun combine(level: Level, original: JsonElement?, local: JsonElement?, r
 
 internal fun Row.mergeNote(remote: JsonObject): JsonObject? {
     val original = base ?: return null
-    if (conflict || !original.isNote) return null
+    if (conflict || (!original.isNote && !original.isAttachment)) return null
     for (data in listOf(current, remote)) {
-        if (!data.isNote || data.trashed != original.trashed || data["vault"] != original["vault"] || data.page["id"] != original.page["id"] ||
+        if (data.isNote != original.isNote || data.attachment != original.attachment || data.trashed != original.trashed || data["vault"] != original["vault"] || data.page["id"] != original.page["id"] ||
             data.meta["date"] != original.meta["date"] || listOf("pluginId", "kind", "deletedAt").any {
                 data.page.obj("properties")[it] != original.page.obj("properties")[it]
             }) return null

@@ -191,12 +191,24 @@ mod tests {
         let worker = std::thread::spawn(move || {
             for len in [100, 4, 4] {
                 let (mut stream, _) = listener.accept().unwrap();
-                let headers = BufReader::new(&stream)
+                // Closing a socket with unread POST data can reset it on Windows.
+                let mut reader = BufReader::new(&stream);
+                let headers = std::io::Read::by_ref(&mut reader)
                     .lines()
                     .map_while(std::io::Result::ok)
                     .take_while(|l| !l.is_empty())
                     .collect::<Vec<_>>();
                 assert_eq!(headers[0], "POST /v3/backup HTTP/1.1");
+                let expected = serde_json::json!({"password": "a".repeat(40)});
+                let mut body = vec![0; expected.to_string().len()];
+                assert!(headers.iter().any(|h| {
+                    h.eq_ignore_ascii_case(&format!("content-length: {}", body.len()))
+                }));
+                std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                    expected
+                );
                 assert!(headers.iter().any(|h| {
                     h.eq_ignore_ascii_case(&format!("authorization: bearer {}", "d".repeat(40)))
                 }));

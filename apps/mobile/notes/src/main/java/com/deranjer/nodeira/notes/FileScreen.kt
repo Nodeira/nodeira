@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 @Composable
-fun ImportMenu(book: Notebook, vault: String, folder: String?, showFiles: () -> Unit) {
+fun ImportMenu(book: Notebook, vault: String, folder: String?, create: (Boolean) -> Unit, showFiles: () -> Unit) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var cameraName by rememberSaveable { mutableStateOf("") }
@@ -62,13 +62,12 @@ fun ImportMenu(book: Notebook, vault: String, folder: String?, showFiles: () -> 
         if (it) takePhoto() else problem = "Camera permission is required for photos."
     }
     Box {
-        FloatingActionButton(onClick = { if (!busy) { destination = vault; parent = folder; menu = true } }, containerColor = Panel, contentColor = Mint) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
-            else Icon(Icons.Outlined.AttachFile, "Add attachment")
-        }
+        PrimaryAction("New") { destination = vault; parent = folder; menu = true }
         DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text("Import file") }, onClick = { menu = false; picker.launch(arrayOf("*/*")) })
-            DropdownMenuItem(text = { Text("Take photo") }, onClick = {
+            DropdownMenuItem(text = { Text("New note") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { menu = false; create(false) })
+            DropdownMenuItem(text = { Text("New canvas") }, leadingIcon = { Icon(Icons.Outlined.Dashboard, null) }, onClick = { menu = false; create(true) })
+            DropdownMenuItem(enabled = !busy, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) }, text = { Text(if (busy) "Importing…" else "Import file") }, onClick = { menu = false; picker.launch(arrayOf("*/*")) })
+            DropdownMenuItem(enabled = !busy, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) }, text = { Text("Take photo") }, onClick = {
                 menu = false
                 permission.launch(android.Manifest.permission.CAMERA)
             })

@@ -12,8 +12,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 
 @Composable
@@ -38,13 +43,15 @@ internal fun Destination(vault: JsonObject, moving: String?, current: String, cl
 }
 
 @Composable
-internal fun FolderManager(book: Notebook, row: Row, selected: String?, close: () -> Unit, select: (String?) -> Unit) {
+internal fun FolderManager(book: Notebook, state: Replica, row: Row, selected: String?, close: () -> Unit, select: (String?) -> Unit) {
     val vault = row.current
     val key = vault.text("vault")
     val tree = remember(vault) { vault.folderMap() }
-    val visible = remember(vault) {
-        vault.explorerFolders().map { it.text("id") }
-    }
+    var location by rememberSaveable { mutableStateOf(selected.orEmpty()) }
+    val parent = location.takeIf { it in tree && it !in vault.hiddenFolders() }.orEmpty()
+    val folders = remember(vault,parent) { vault.folderSiblings(parent).map { it.text("id") } }
+    val files = remember(state,parent) { state.fileSiblings(vault,parent).map { it.current.page.text("id") } }
+    var fileMove by remember { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var snapshot by rememberSaveable { mutableStateOf<String?>(null) }
     val original = remember(snapshot) { snapshot?.let { kotlinx.serialization.json.Json.decodeFromString<JsonObject>(it) } }
@@ -71,14 +78,40 @@ internal fun FolderManager(book: Notebook, row: Row, selected: String?, close: (
             Action(Icons.Outlined.Close, "Cancel edit") { editing = null; problem = "" }
         }
     }
-    Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Night).safeDrawingPadding().imePadding().padding(horizontal = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Folders", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                Action(Icons.Outlined.Close, "Close folders", Ink, close)
+    ManagementPage("Folders & files",close,{
+        if (!row.conflict) Action(Icons.Outlined.CreateNewFolder,"New folder",Mint) { start(null) }
+    }) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                if (parent.isNotEmpty()) Action(Icons.Outlined.ArrowUpward,"Parent folder") {
+                    location=tree[parent]?.text("parent").orEmpty()
+                    editing=null
+                }
+                Text(if(parent.isEmpty()) vault.text("name") else tree.path(parent),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                OutlinedButton({ select(parent.ifEmpty { null }) }) { Text(if(parent.isEmpty()) "All notes" else "View notes") }
             }
             if (problem.isNotEmpty()) Text(problem, color = Peach)
+            if (editing=="") editor(parent)
+            Text("Drag a handle to reorder. Use the menu to move items between folders.",color=Soft,style=MaterialTheme.typography.bodyMedium)
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(row.vaultChoices.keys.toList()) { field ->
+                    val local=row.vaultChoices.getValue(field)
+                    fun describe(value: kotlinx.serialization.json.JsonElement?) = when {
+                        field=="order" -> value?.jsonArray?.mapNotNull { tree[it.jsonPrimitive.content]?.text("name") }?.joinToString()
+                        else -> value.toString().take(180)
+                    }
+                    val server=when {
+                        field=="order" -> kotlinx.serialization.json.JsonArray(tree.keys.map { kotlinx.serialization.json.JsonPrimitive(it) })
+                        field.startsWith("plugin:") -> vault.obj("pagePlugins")[field.substringAfter(':')]
+                        else -> vault[field]
+                    }
+                    Text("Review vault $field",color=Peach)
+                    Text("Phone · "+describe(local))
+                    Text("Server · "+describe(server))
+                    Row {
+                        OutlinedButton({ book.organize { it.resolveVaultField(row,field,true) } }) { Text("Keep phone") }
+                        OutlinedButton({ book.organize { it.resolveVaultField(row,field,false) } }) { Text("Use server") }
+                    }
+                }
                 items(row.folderChoices.keys.toList()) { id ->
                     val server = tree.getValue(id)
                     val phone = JsonObject(server + row.folderChoices.getValue(id))
@@ -94,28 +127,76 @@ internal fun FolderManager(book: Notebook, row: Row, selected: String?, close: (
                         TextButton(onClick = { book.organize { it.chooseFolder(key, row, id, false) } }) { Text("Use server") }
                     }
                 }
-                item {
-                    TextButton(onClick = { select(null) }) { Text("All folders") }
-                    if (!row.conflict) {
-                        if (editing == "") editor(selected)
-                        else TextButton(onClick = { start(null) }) {
-                            Icon(Icons.Outlined.CreateNewFolder, null)
-                            Text("New folder in " + tree.path(selected.orEmpty()), Modifier.padding(start = 8.dp))
+                for (folder in listOf(true,false)) {
+                    val group = if (folder) folders else files
+                    item { SectionLabel((if (folder) "Folders" else "Files") + " · " + group.size) }
+                    itemsIndexed(group,key={ _,id -> "$folder:$id" }) { index,id ->
+                        val data = if (folder) tree.getValue(id) else state.rows.getValue(id).current
+                        val title = (if(folder) data.text("name") else data.page.text("title")).ifBlank { "Untitled" }
+                        if (folder && editing==id) editor(parent)
+                        else {
+                            val locked = row.conflict || (!folder && state.rows.getValue(id).conflict)
+                            var options by remember { mutableStateOf(false) }
+                            fun move(to:Int) {
+                                options=false
+                                if (to!=index) problem=if (book.organize { it.reorder(vault,parent,folder,group,index,to) }) ""
+                                    else "Order changed or a conflict needs review. Try again."
+                            }
+                            var offset by remember { mutableFloatStateOf(0f) }
+                            Row(Modifier.fillMaxWidth().height(62.dp).zIndex(if(offset==0f) 0f else 1f)
+                                .graphicsLayer { translationY=offset }.padding(vertical=3.dp)
+                                .background(if(offset==0f) Panel else Green,shape),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                if(!locked && group.size>1) Icon(Icons.Outlined.DragIndicator,"Drag $title",Modifier.size(46.dp)
+                                    .pointerInput(group, index, vault) {
+                                        val stride=62.dp.toPx()
+                                        try {
+                                            detectDragGestures(onDragEnd={
+                                                move((index+(offset/stride).roundToInt()).coerceIn(group.indices))
+                                                offset=0f
+                                            },onDragCancel={ offset=0f }) { event,delta ->
+                                                event.consume()
+                                                offset=(offset+delta.y).coerceIn(-index*stride,(group.lastIndex-index)*stride)
+                                            }
+                                        } finally { offset=0f }
+                                    }.padding(11.dp),tint=Soft)
+                                else Spacer(Modifier.width(14.dp))
+                                val icon=when {
+                                    folder -> Icons.Outlined.Folder
+                                    data.isAttachment -> Icons.Outlined.AttachFile
+                                    data.isCanvasPage -> Icons.Outlined.AccountTree
+                                    else -> Icons.Outlined.Description
+                                }
+                                Row(Modifier.weight(1f).fillMaxHeight().clickable {
+                                    if(folder) { location=id; editing=null } else if (!locked) options=true
+                                },verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(icon,null,tint=if(folder) Mint else Soft)
+                                    Text(title,Modifier.padding(horizontal=10.dp), maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                if(!locked) Box {
+                                    Action(Icons.Outlined.MoreVert,"Actions for $title") { options=true }
+                                    DropdownMenu(options,{ options=false }) {
+                                        if(index>1) DropdownMenuItem({ Text("Move to top") },{ move(0) })
+                                        if(index>0) DropdownMenuItem({ Text("Move up") },{ move(index-1) })
+                                        if(index<group.lastIndex) DropdownMenuItem({ Text("Move down") },{ move(index+1) })
+                                        if(index<group.lastIndex-1) DropdownMenuItem({ Text("Move to bottom") },{ move(group.lastIndex) })
+                                        DropdownMenuItem({ Text("Move to…") },{ options=false; if(folder) moving=data else fileMove=id })
+                                        if(folder) {
+                                            DropdownMenuItem({ Text("Rename") },{ options=false; start(data) })
+                                            DropdownMenuItem({ Text("Move to Trash",color=Peach) },{ options=false; book.folderTrash(key,id,true) })
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                items(visible, key = { it }) { id ->
-                    val folder = tree.getValue(id)
-                    if (editing == id && original != null) editor(original?.text("parent"))
-                    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tree.path(id), Modifier.weight(1f).clickable { select(id) }.padding(vertical = 16.dp),
-                            color = if (selected == id) Mint else Ink)
-                        if (!row.conflict) {
-                            Action(Icons.Outlined.Edit, "Rename " + folder.text("name")) { start(folder) }
-                            Action(Icons.AutoMirrored.Outlined.DriveFileMove, "Move " + folder.text("name")) { moving = folder }
-                        }
-                    }
-                }
+                if(files.isEmpty() && folders.isEmpty()) item { Text("This folder is empty.",color=Soft) }
+            }
+        fileMove?.let { id ->
+            Destination(vault,null,parent,{ fileMove=null }) { target ->
+                if (parent!=target && !book.organize { it.moveEntry(id,parent,target) }) problem="File changed. Select it again."
+                fileMove=null
             }
         }
         moving?.let { folder ->

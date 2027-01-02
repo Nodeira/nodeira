@@ -16,9 +16,7 @@ import kotlinx.serialization.json.*
 import java.time.*
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -45,7 +43,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
     }
 }
 
-@Composable internal fun Reminders(book:Notebook,id:String,completed:Boolean,all:Boolean,query:String,open:(String)->Unit){
+@Composable internal fun Reminders(book:Notebook,id:String,completed:Boolean,all:Boolean,query:String,open:(String)->Unit,
+    creating: Boolean, close: () -> Unit, noTasks: Boolean, taskRows: LazyListScope.() -> Unit) {
     val scope=rememberCoroutineScope()
     var rows by remember{mutableStateOf(listOf<JsonObject>())}
     var issue by remember{mutableStateOf("")}
@@ -59,38 +58,63 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
         }
     }
     LaunchedEffect(id){load()}
-    Row{
-        Button({editing=buildJsonObject{put("vault",id)}}){Text("New reminder")}
-        TextButton({load()}){Text("Refresh")}
-    }
-    if(issue.isNotBlank())Text(issue,color=Peach)
-    rows.filter{(all||it.text("vault")==id)&&completed==(it.text("completed")=="true")&&it.text("label").contains(query,true)}.forEach{r->
-        Text(r.text("label"))
-        Text(localMinute(r.text("due"))+" · "+r.text("frequency"),color=Soft)
-        Row(Modifier.horizontalScroll(rememberScrollState())){
-            if(r.text("page").isNotEmpty())TextButton({open(r.text("page"))}){Text("Open")}
-            TextButton({editing=r}){Text("Edit")}
-            if(!completed){
-                TextButton({load("complete",r)}){Text("Done")}
-                TextButton({load("snooze",r.set("due",Instant.now().plusSeconds(900).toString()))}){Text("+15 min")}
+    val visible = rows.filter { (all || it.text("vault") == id) &&
+        completed == (it.text("completed") == "true") && it.text("label").contains(query, true) }
+        .sortedBy { it.text("due") }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Note reminders")
+                Spacer(Modifier.weight(1f))
+                Action(Icons.Outlined.Refresh, "Refresh reminders") { load() }
             }
-            TextButton({load("remove",r)}){Text("Remove")}
+            if (issue.isNotEmpty()) Text(issue, color = Peach, style = MaterialTheme.typography.bodyMedium)
+            else if (visible.isEmpty() && noTasks) EmptyView(Icons.Outlined.NotificationsNone,
+                "No reminders here", "Use New to schedule one or add a reminder from a note.")
+        }
+        items(visible) { r ->
+            Column(Modifier.fillMaxWidth().background(Panel, shape).padding(14.dp)) {
+                Text(r.text("label"), style = MaterialTheme.typography.titleMedium)
+                Text(timeLabel(r.text("due")) + " · " + r.text("frequency"), color = Mint)
+                Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    if (!completed) {
+                        OutlinedButton({ load("complete", r) }) { Text("Done") }
+                        Spacer(Modifier.width(6.dp))
+                        OutlinedButton({ load("snooze", r.set("due", Instant.now().plusSeconds(900).toString())) }) { Text("+15 min") }
+                    }
+                    if (r.text("page").isNotEmpty()) Action(Icons.Outlined.Description, "Open note") { open(r.text("page")) }
+                    Action(Icons.Outlined.Edit, "Edit reminder") { editing = r }
+                    Action(Icons.Outlined.DeleteOutline, "Remove reminder") { load("remove", r) }
+                }
+            }
+        }
+        taskRows()
+    }
+    val current = if (creating) buildJsonObject { put("vault", id) } else editing
+    current?.let { r ->
+        ScheduleDialog("Reminder", r, r.text("label"), reminder = true, close = { editing = null; close() }) { value, _ ->
+            load("save", value)
+            true
         }
     }
-    editing?.let{r->ScheduleDialog("Reminder",r,r.text("label"),reminder=true,close={editing=null}){value,_->load("save",value);true}}
 }
 
-@Composable internal fun AccountServices(book:Notebook){
+@Composable internal fun AccountServices(book:Notebook, page:String, navigate:(String)->Unit, pair:()->Unit, signOut:()->Unit){
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     var profile by remember{mutableStateOf(buildJsonObject{})}
     var settings by remember{mutableStateOf(buildJsonObject{})}
     var apps by remember{mutableStateOf(listOf<JsonObject>())}
     var error by remember{mutableStateOf("")}
-    var expanded by remember{mutableStateOf("")}
+    var supportsToken by remember{mutableStateOf(false)}
     var token by remember{mutableStateOf("")}
     fun run(job:suspend ()->Unit){
-        scope.launch{error="";try{job()}catch(_:Exception){error="Account update failed. Check the server and try again."}}
+        scope.launch {
+            error=""
+            try { job() }
+            catch(e: CancellationException) { throw e }
+            catch(_:Exception) { error="Account update failed. Check the server and try again." }
+        }
     }
     fun avatar(value:String){
         run{profile=profile.set("avatar",book.api("auth/avatar",buildJsonObject{put("avatar",value)}).jsonObject["avatar"]?:JsonNull)}
@@ -114,47 +138,162 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
             avatar(picture)
         }
     }
-    LaunchedEffect(book){
-        run{profile=book.api("auth/profile").jsonObject}
-        run{settings=book.api("notifications").jsonObject.obj("settings")}
-        run{apps=book.api("connectors").jsonArray.map{it.jsonObject}}
+    var loaded by remember(page) { mutableStateOf(false) }
+    var success by remember(page) { mutableStateOf("") }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(page,reload) {
+        error=""
+        token=""
+        try {
+            when(page) {
+                "Account" -> profile=book.api("auth/profile").jsonObject
+                "Notifications" -> {
+                    val response=book.api("notifications").jsonObject
+                    supportsToken=response.text("tokenSupported")=="true"
+                    settings=response.obj("settings")
+                }
+                "Connected apps" -> apps=book.api("connectors").jsonArray.map { it.jsonObject }
+            }
+            loaded=true
+        } catch(e: CancellationException) { throw e }
+        catch(_:Exception) { error="Can't load account details. Check your connection." }
     }
-    Text(profile.text("username"),color=Mint)
-    val picture=profile.text("avatar")
-    if(picture.isNotEmpty()){
-        val bitmap=remember(picture){val bytes=Base64.decode(picture,Base64.DEFAULT);BitmapFactory.decodeByteArray(bytes,0,bytes.size).asImageBitmap()}
-        Image(bitmap,"Avatar",Modifier.size(56.dp))
-    }
-    Row{
-        OutlinedButton({picker.launch(arrayOf("image/jpeg","image/png","image/webp"))}){Text(if(picture.isEmpty())"Upload avatar" else "Replace avatar")}
-        if(picture.isNotEmpty())TextButton({avatar("")}){Text("Remove")}
-    }
-    Options(listOf("Notifications","MCP"),expanded){expanded=if(expanded==it)"" else it}
-    if(error.isNotEmpty())Text(error,color=Peach)
-    if(expanded=="Notifications"){
-        Text(settings.text("origin").ifEmpty{"ntfy unavailable"})
-        OutlinedTextField(settings.text("topic"),{settings=settings.set("topic",it)},label={Text("Topic")})
-        OutlinedTextField(token,{token=it},label={Text("Publish token")},visualTransformation=PasswordVisualTransformation())
-        for((key,label) in mapOf("enabled" to "Enable ntfy","title" to "Include title","preview" to "Include preview","clear" to "Clear stored token")){
-            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(settings.text(key)=="true",{settings=settings.set(key,JsonPrimitive(it))});Text(label)}
+    if(error.isNotEmpty()) {
+        Text(error,color=Peach)
+        OutlinedButton({ reload++ }) { Text("Retry") }
+    } else if(!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val origin=book.accountOrigin().trimEnd('/')
+    if(page=="Account") {
+        val syncing by book.busy.collectAsState()
+        val syncError by book.error.collectAsState()
+        val diskError by book.diskError.collectAsState()
+        val replica by book.state.collectAsState()
+        val status = when {
+            diskError!=null -> "Storage error"
+            syncError!=null || error.isNotEmpty() -> "Offline"
+            replica.rows.values.any { it.conflict } -> "Changes need review"
+            syncing -> "Syncing…"
+            replica.rows.values.any { it.dirty } -> "Pending upload"
+            loaded -> "Connected"
+            else -> "Connecting…"
         }
-        Text("Priority")
-        Options(listOf("1","2","3","4","5"),settings.text("priority")){settings=settings.set("priority",JsonPrimitive(it.toInt()))}
-        Row{
-            for(test in listOf(true,false))TextButton({run{
-                val result=book.api("notifications",settings.set("token",token).set("test",JsonPrimitive(test)))
-                if(!test){settings=result.jsonObject.obj("settings");token=""}
-                error=if(test)"Test sent" else "Saved"
-            }}){Text(if(test)"Send test" else "Save")}
+        val picture=profile.text("avatar")
+        fun choose() = picker.launch(arrayOf("image/jpeg","image/png","image/webp"))
+        Column(Modifier.fillMaxWidth().background(Panel,shape).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                AccountButton(profile,::choose)
+                Column(Modifier.padding(start=10.dp)) {
+                    Text(profile.text("username").ifBlank { "This phone" },style=MaterialTheme.typography.titleLarge)
+                    Text(origin,color=Soft,style=MaterialTheme.typography.bodySmall)
+                    Text(status,color=if(syncError!=null || diskError!=null || error.isNotEmpty()) Peach else Mint,style=MaterialTheme.typography.bodySmall)
+                }
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(::choose) { Text(if(picture.isEmpty()) "Upload avatar" else "Replace avatar") }
+                if(picture.isNotEmpty()) OutlinedButton({ avatar("") }) { Text("Remove") }
+            }
+        }
+        MenuLine(Icons.Outlined.Notifications,"Notifications","ntfy delivery and privacy") { navigate("Notifications") }
+        MenuLine(Icons.Outlined.Link,"Connected apps","ChatGPT, Codex and MCP access") { navigate("Connected apps") }
+        MenuLine(Icons.Outlined.Archive,"Data & backups","Export notes and recovery copies") { navigate("Data & backups") }
+        if(profile.text("admin")=="true") MenuLine(Icons.Outlined.AdminPanelSettings,"Administration","Users, server and database backups") { navigate("Administration") }
+        MenuLine(Icons.Outlined.Devices,"Devices & security","App lock, sessions and pairing") { navigate("Devices & security") }
+        HorizontalDivider(color=Edge)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ navigate("Switch account") }) { Text("Switch account") }
+            OutlinedButton(signOut) { Text("Sign out",color=Peach) }
+        }
+    } else if (page=="Devices & security") {
+        val privacy=LocalAppLock.current
+        val browser=androidx.compose.ui.platform.LocalUriHandler.current
+        SectionLabel("This phone")
+        MenuLine(Icons.Outlined.Lock,if(privacy.lockEnabled) "Disable app lock" else "Enable app lock") { privacy.changeLock() }
+        if(privacy.lockEnabled) OutlinedButton({ privacy.lockNow() }) { Text("Lock now") }
+        if(origin.isNotEmpty()) MenuLine(Icons.Outlined.OpenInNew,"Manage sessions on web","Open Account on the web to revoke devices.") {
+            runCatching { browser.openUri(origin) }.onFailure { error="No browser available." }
+        }
+        SectionLabel("Advanced")
+        Text("Use a pairing file or QR code only if your server requires it.",color=Soft)
+        OutlinedButton(pair) { Text("Pair with a code or file") }
+    } else if(page=="Notifications" && loaded) {
+        Text(settings.text("origin").ifEmpty { "Ask an administrator to configure ntfy." },color=Soft)
+        fun toggle(key:String,value:Boolean) {
+            settings=settings.set(key,JsonPrimitive(value))
+        }
+        SettingToggle("Enable ntfy",settings.text("enabled")=="true") { toggle("enabled",it) }
+        OutlinedTextField(settings.text("topic"),{ settings=settings.set("topic",it) },Modifier.fillMaxWidth(),
+            label={ Text("Private topic") },shape=shape,singleLine=true)
+        if(supportsToken) OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={Text("Publish token (optional)")},
+            shape=shape,singleLine=true,visualTransformation=PasswordVisualTransformation())
+        if(settings.text("hasToken")=="true") SettingToggle("Clear stored token",settings.text("clear")=="true") { toggle("clear",it) }
+        SectionLabel("Priority")
+        val levels=listOf("Min","Low","Normal","High","Max")
+        Row(horizontalArrangement=Arrangement.spacedBy(5.dp),modifier=Modifier.horizontalScroll(rememberScrollState())) {
+            levels.forEachIndexed { index,name ->
+                FilterChip(settings.text("priority")==(index+1).toString(),{ settings=settings.set("priority",JsonPrimitive(index+1)) },{ Text(name) })
+            }
+        }
+        SettingToggle("Include reminder title",settings.text("title")=="true") { toggle("title",it) }
+        SettingToggle("Include note preview",settings.text("preview")=="true") { toggle("preview",it) }
+        val valid = settings.text("origin").isNotBlank() && settings.text("topic").matches(validKey)
+        if (!valid && settings.text("origin").isNotBlank()) Text("Use 1–64 letters, digits, underscores or hyphens.",color=Soft)
+        var saving by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp,Alignment.End)) {
+            for(test in listOf(true,false)) {
+                val send = {
+                    saving=true
+                    success=""
+                    run {
+                        try {
+                            val result=book.api("notifications",settings.set("token",token).set("test",JsonPrimitive(test)))
+                            if(!test) { settings=result.jsonObject.obj("settings"); token="" }
+                            success=if(test) "Test sent" else "Saved"
+                        } finally { saving=false }
+                    }
+                }
+                if(test) OutlinedButton(send,enabled=valid && !saving) { Text("Send test") }
+                else Button(send,enabled=valid && !saving) { Text("Save") }
+            }
+        }
+        if(success.isNotEmpty()) Text(success,color=Mint)
+    } else if(page=="Connected apps") {
+        val url="$origin/mcp"
+        SectionLabel("ChatGPT · OAuth")
+        CopyValue(url)
+        Text("Add the server URL in ChatGPT and approve access to selected vaults in your browser.",color=Soft)
+        SectionLabel("Codex")
+        CopyValue("codex mcp add nodeira --url $url --oauth-client-id nodeira-codex")
+        CopyValue("codex mcp login nodeira")
+        SectionLabel("Authorized apps")
+        if(loaded && apps.isEmpty()) Text("No connected apps.",color=Soft)
+        apps.forEach { app ->
+            Text((if(app.text("client")=="nodeira-codex") "Codex" else "ChatGPT")+if(app.text("write")=="true") " · Edit" else " · Read only")
+            val vaults=(app["vaults"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.map { id ->
+                book.state.value.rows[id]?.current?.text("name") ?: id
+            }
+            if(vaults.isNotEmpty()) Text(vaults.joinToString(),color=Soft)
+            if(app.text("created").isNotEmpty()) Text("Connected "+app.text("created").take(10),color=Soft)
+            app.items("recent").forEach { Text(it.text("tool")+" · "+it.text("at"),color=Soft) }
+            OutlinedButton({ run {
+                book.api("connectors",buildJsonObject { put("action","revoke"); put("id",app.text("id")) })
+                apps=apps-app
+            } }) { Text("Revoke access",color=Peach) }
         }
     }
-    if(expanded=="MCP"){
-        val url=book.accountOrigin().trimEnd('/')+"/mcp"
-        androidx.compose.foundation.text.selection.SelectionContainer{Text("ChatGPT · OAuth\n"+url+"\nCodex\ncodex mcp add nodeira --url "+url+" --oauth-client-id nodeira-codex\nApprove selected vaults in your browser.")}
-        apps.forEach{app->
-            Text((if(app.text("client")=="nodeira-codex")"Codex" else "ChatGPT")+if(app.text("write")=="true")" · Edit" else " · Read only")
-            app.items("recent").forEach{Text(it.text("tool")+" · "+it.text("at"),color=Soft)}
-            TextButton({run{book.api("connectors",buildJsonObject{put("action","revoke");put("id",app.text("id"))});apps=apps-app}}){Text("Revoke access")}
-        }
+}
+
+@Composable internal fun SettingToggle(label:String, checked:Boolean, enabled:Boolean=true, change:(Boolean)->Unit) {
+    Row(Modifier.fillMaxWidth().background(Panel,shape).clickable(enabled=enabled) { change(!checked) }.padding(horizontal=12.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f).padding(end=12.dp))
+        Switch(checked,change,enabled=enabled)
+    }
+}
+
+@Composable private fun CopyValue(value:String) {
+    val clipboard=androidx.compose.ui.platform.LocalClipboardManager.current
+    Row(Modifier.fillMaxWidth().background(Panel,shape).padding(start=12.dp),verticalAlignment=Alignment.CenterVertically) {
+        Text(value,Modifier.weight(1f).padding(vertical=12.dp),style=MaterialTheme.typography.bodyMedium)
+        Action(Icons.Outlined.ContentCopy,"Copy",Mint) { clipboard.setText(androidx.compose.ui.text.AnnotatedString(value)) }
     }
 }

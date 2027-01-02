@@ -43,13 +43,20 @@ class Transport(device: Device) {
             .callTimeout(30, TimeUnit.SECONDS).build()
     }
 
-    fun exportAccount(output: java.io.OutputStream) {
-        val url = endpoint.newBuilder().encodedPath("/v3/export").build()
-        val req = Request.Builder().url(url).header("Authorization", authorization).build()
+    fun exportAccount(output: java.io.OutputStream, backupPassword: String? = null) {
+        val url = endpoint.newBuilder().encodedPath(if (backupPassword == null) "/v3/export" else "/v3/backup").build()
+        val request = Request.Builder().url(url).header("Authorization", authorization)
+        if (backupPassword != null) {
+            require(backupPassword.isNotEmpty())
+            val payload = buildJsonObject { put("action","backup"); put("password",backupPassword) }
+            request.post(payload.toString().toRequestBody("application/json".toMediaType()))
+        }
+        val req = request.build()
+        val mime = if (backupPassword == null) "application/zip" else "application/x-tar"
         client.newBuilder().readTimeout(30, TimeUnit.MINUTES).callTimeout(30, TimeUnit.MINUTES)
             .build().newCall(req).execute().use {
                 val body = requireNotNull(it.body)
-                check(it.code == 200 && it.header("Content-Type") == "application/zip")
+                check(it.code == 200 && it.header("Content-Type") == mime)
                 check(body.contentLength() > 0 && body.byteStream().copyTo(output) == body.contentLength())
             }
     }
@@ -59,7 +66,7 @@ class Transport(device: Device) {
         if(data!=null)request.post(data.toString().toRequestBody("application/json".toMediaType()))
         return client.newCall(request.build()).execute().use {
             check(it.isSuccessful)
-            Json.parseToJsonElement(requireNotNull(it.body).string())
+            Json.parseToJsonElement(requireNotNull(it.body).string().ifBlank { "null" })
         }
     }
 
@@ -124,7 +131,7 @@ class Transport(device: Device) {
         return client.newCall(req).execute().use {
             if (it.code == 401) throw SyncError("Pairing code expired or already used. Request a new code.")
             if (it.code != 200) throw SyncError("Pairing failed (HTTP ${it.code})")
-            Json.parseToJsonElement(requireNotNull(it.body).string()).jsonObject.text("token")
+            Json.parseToJsonElement(requireNotNull(it.body).string().ifBlank { "null" }).jsonObject.text("token")
                 .also { token -> require(token.length >= 32 && !token.startsWith("invite_")) }
         }
     }
