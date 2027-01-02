@@ -19,7 +19,8 @@ internal fun productionUpdate(header: String?, installed: Int, production: Boole
 }
 @Serializable data class Row(
     val rev: Long, val base: JsonObject?, val current: JsonObject, val conflict: Boolean = false,
-    val folderChoices: Map<String, JsonObject> = emptyMap()
+    val folderChoices: Map<String, JsonObject> = emptyMap(),
+    val vaultChoices: Map<String, JsonElement> = emptyMap()
 ) {
     val dirty get() = current != base
 }
@@ -40,6 +41,7 @@ internal fun productionUpdate(header: String?, installed: Int, production: Boole
 
     private fun waitingForFolder(row: Row): Boolean {
         val data = row.current
+        if (!data.isVault && rows[data.text("vault")]?.rev == 0L) return true
         val folder = data.obj("entry").text("folder")
         if (folder.isEmpty() || row.base?.obj("entry")?.text("folder") == folder) return false
         val vault = rows[data.text("vault")] ?: return true
@@ -80,9 +82,9 @@ internal fun productionUpdate(header: String?, installed: Int, production: Boole
             val local = next[remote.id]
             val acknowledged = sent.changes.any { it.id == remote.id && it.data == data }
             val row = when {
-                local == null || (local.current == data && local.folderChoices.isEmpty()) -> Row(mark, data, data)
+                local == null || (local.current == data && local.folderChoices.isEmpty() && local.vaultChoices.isEmpty()) -> Row(mark, data, data)
                 acknowledged -> Row(mark, data, local.current)
-                !local.dirty && local.folderChoices.isEmpty() -> Row(mark, data, data)
+                !local.dirty && local.folderChoices.isEmpty() && local.vaultChoices.isEmpty() -> Row(mark, data, data)
                 data.isVault -> local.mergeVault(mark, data)
                 else -> local.mergeNote(data)?.let { Row(mark, data, it) }
                     ?: Row(mark, data, local.current, true)

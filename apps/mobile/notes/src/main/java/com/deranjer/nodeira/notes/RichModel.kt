@@ -18,7 +18,7 @@ internal fun numbers(blocks: List<JsonObject>): List<Int> {
     }
 }
 
-internal fun JsonObject.formatRange(from: Int,to: Int,action: String,link: String = ""): JsonObject {
+internal fun JsonObject.formatRange(from: Int,to: Int,action: String,link: String = "", removeMark: Boolean? = null): JsonObject {
     if (!editable || text("kind")=="core.code" || from>=to || from<0 || to>words.length) return this
     if (action=="link" && link.isNotEmpty() && !validWebAddress(link)) return this
     val runs=items("content")
@@ -33,7 +33,7 @@ internal fun JsonObject.formatRange(from: Int,to: Int,action: String,link: Strin
         if(end<value.length) pieces+=run.set("text",value.drop(end)) to false
         offset+=value.length
     }
-    val remove=pieces.filter { it.second }.all { action in it.first.marks }
+    val remove=removeMark ?: pieces.filter { it.second }.all { action in it.first.marks }
     return set("content",JsonArray(pieces.map { (run,selected) ->
         when {
             !selected -> run

@@ -3,6 +3,7 @@ package com.deranjer.nodeira.notes
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -50,11 +51,11 @@ internal fun JsonObject.richText() = VisualTransformation { source ->
 }
 
 @Composable
-internal fun InlineTools(item:JsonObject,selection:TextRange,change:(JsonObject)->Unit){
+internal fun InlineTools(item:JsonObject,selection:TextRange,applyRange:((String,String)->Unit)? = null,change:(JsonObject)->Unit){
     var dialog by remember {mutableStateOf("")}
     var url by remember { mutableStateOf("") }
     fun apply(key:String){
-        change(item.formatRange(selection.min,selection.max,key,url))
+        if (applyRange != null) applyRange(key,url) else change(item.formatRange(selection.min,selection.max,key,url))
         dialog=""
     }
     Action(Icons.Outlined.FormatBold,"Bold"){apply("bold")}
@@ -86,38 +87,63 @@ internal fun InlineTools(item:JsonObject,selection:TextRange,change:(JsonObject)
 }
 
 @Composable
-internal fun BlockMenu(item:JsonObject, targets:List<JsonObject>,slash:Boolean,close:()->Unit,choose:(String,String)->Unit){
-    var filter by remember {mutableStateOf("")}
-    val pdfs=targets.filter{it.attachment.text("kind")=="Pdf"}
-    var pdf by remember {mutableStateOf(false)}
-    var canvas by remember {mutableStateOf(false)}
-    AlertDialog(onDismissRequest=close,title={Text(if(pdf)"Embed PDF" else "Block commands")},text={
-        Column{
-            OutlinedTextField(filter,{filter=it},singleLine=true,placeholder={Text("Filter commands")})
-            Column(Modifier.heightIn(max=370.dp).verticalScroll(rememberScrollState())){
-                if(canvas){
-                    Text("Choose a canvas in this vault")
-                    for(doc in targets.filter{it.page.text("title").contains(filter,true)}){
-                        doc.blocks.filter{it.text("kind")=="nodeira.canvas" && it.text("version")=="1"}.forEachIndexed{i,board->
-                            TextButton({choose("canvas-ref",doc.page.text("id")+"/"+board.text("id"))}){
-                                Text(if (doc.isCanvasPage) doc.page.text("title").ifBlank{"Untitled canvas"} else doc.page.text("title").ifBlank{"Untitled"}+" · Canvas "+(i+1))
-                            }
-                        }
+internal fun BlockMenu(item: JsonObject, targets: List<JsonObject>, slash: Boolean, close: () -> Unit,
+    choose: (String,String) -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    var picker by remember { mutableStateOf("") }
+    val groups = linkedMapOf(
+        "Insert" to extraKinds.keys.toList(),
+        "Text" to listOf("paragraph","quote","callout","code"),
+        "Lists" to listOf("bullet","ordered","check","indent","outdent"),
+        "Headings" to (1..6).map { "h$it" }
+    )
+    ActionSheet(when (picker) { "pdf" -> "Embed PDF"; "canvas-ref" -> "Link canvas"; else -> "Block commands" }, close) {
+        OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text(if (picker.isEmpty()) "Find a command" else "Search this vault") })
+        if (picker.isNotEmpty()) {
+            val choices = targets.flatMap { doc ->
+                val id = doc.page.text("id")
+                if (picker == "pdf") {
+                    if (doc.attachment.text("kind") == "Pdf") listOf(id to doc.attachment.text("name")) else emptyList()
+                } else doc.blocks.filter { it.text("kind") == "nodeira.canvas" && it.text("version") == "1" }
+                    .mapIndexed { i, board -> "$id/${board.text("id")}" to
+                        (doc.displayName + if (doc.isCanvasPage) "" else " · Canvas ${i+1}") }
+            }.filter { it.second.contains(filter, true) }
+            if (choices.isEmpty()) Text("No matching files in this vault", color = Soft)
+            for ((id, label) in choices) OutlinedButton({ choose(picker, id) }, Modifier.fillMaxWidth()) { Text(label) }
+            OutlinedButton({ picker = ""; filter = "" }) { Text("Back to commands") }
+        } else {
+            for ((heading, keys) in groups) {
+                val visible = keys.filter { it.contains(filter,true) || (blockChoices[it] ?: extraKinds[it]).orEmpty().contains(filter,true) }
+                if (visible.isEmpty()) continue
+                SectionLabel(heading)
+                for (key in visible) {
+                    val icon = when (key) {
+                        "canvas" -> Icons.Outlined.Dashboard
+                        "canvas-ref" -> Icons.Outlined.Link
+                        "pdf" -> Icons.Outlined.PictureAsPdf
+                        "table" -> Icons.Outlined.GridOn
+                        "divider" -> Icons.Outlined.HorizontalRule
+                        "toggle" -> Icons.Outlined.ExpandMore
+                        "code" -> Icons.Outlined.Code
+                        "quote" -> Icons.Outlined.FormatQuote
+                        "callout" -> Icons.Outlined.Info
+                        "task-summary", "check" -> Icons.Outlined.CheckBox
+                        "insights" -> Icons.Outlined.BarChart
+                        "bullet", "ordered", "indent", "outdent" -> Icons.AutoMirrored.Outlined.List
+                        else -> Icons.Outlined.Title
                     }
-                } else if(pdf){
-                    if(pdfs.isEmpty()) Text("Add a PDF in Files first.")
-                    pdfs.filter{it.attachment.text("name").contains(filter,true)}.forEach { doc->
-                        TextButton({choose("pdf",doc.page.text("id"))}){Text(doc.attachment.text("name"))}
+                    val enabled = key in extraKinds || item.blockFormat(key) != null
+                    Row(Modifier.fillMaxWidth().background(Night, shape).clickable(enabled = enabled) {
+                        if (key in listOf("pdf","canvas-ref")) { picker = key; filter = "" } else choose(key,"")
+                    }.padding(13.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Icon(icon, null, Modifier.size(21.dp), tint = if (enabled) Mint else Soft)
+                        Text((blockChoices[key] ?: extraKinds[key]).orEmpty(), Modifier.padding(start = 12.dp),
+                            color = if (enabled) Ink else Soft)
                     }
-                } else {
-                    for((key,label) in blockChoices+extraKinds) {
-                        if(!label.contains(filter,true) && !key.contains(filter,true))continue
-                        TextButton({if(key=="pdf"){pdf=true;filter=""}else if(key=="canvas-ref"){canvas=true;filter=""}else choose(key,"")},
-                            enabled=key in extraKinds || item.blockFormat(key)!=null){Text(label)}
-                    }
-                    if(slash) TextButton({choose("literal","")}){Text("Type a slash")}
                 }
             }
+            if (slash) OutlinedButton({ choose("literal","") }) { Text("Type a slash") }
         }
-    },confirmButton={TextButton(close){Text("Cancel")}})
+    }
 }

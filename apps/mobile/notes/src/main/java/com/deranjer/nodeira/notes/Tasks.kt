@@ -73,14 +73,14 @@ internal fun localMinute(instant:String, zone:ZoneId=ZoneId.systemDefault()) =
             if(standalone||reminder)OutlinedTextField(label,{label=it},label={Text("Title")},singleLine=true)
             else Text(initial,maxLines=5)
             if(!reminder){
-                OutlinedTextField(date,{date=it},label={Text("Due date · YYYY-MM-DD")},singleLine=true)
+                ScheduleField("Due date", date, false) { date = it }
                 Options(listOf("Today","Tomorrow","Clear"),""){date=if(it=="Clear")"" else LocalDate.now(zone).plusDays(if(it=="Today")0 else 1).toString()}
                 Text("Priority")
                 Options(ranks,priority){priority=it}
             }
             Text("Repeat")
             Options(intervals,repeat){repeat=it}
-            OutlinedTextField(alarm,{alarm=it},label={Text("Reminder · YYYY-MM-DD HH:mm")},singleLine=true)
+            ScheduleField("Reminder", alarm, true) { alarm = it }
             Text(zone.id,color=Soft)
             Options(listOf("In 15 min","In 1 hour","Clear"),""){alarm=if(it=="Clear")"" else localMinute(Instant.now().plusSeconds(if(it=="In 15 min")900 else 3600).toString(),zone)}
             demote?.let{OutlinedButton(onClick=it){Text("Return to checklist")}}
@@ -103,15 +103,15 @@ internal fun localMinute(instant:String, zone:ZoneId=ZoneId.systemDefault()) =
     }){Text("Save")}})
 }
 
-@Composable internal fun TaskFlag(data:JsonObject,index:Int,edit:(JsonObject)->Boolean){
+@Composable internal fun TaskFlag(data:JsonObject,index:Int,bulk:Boolean=false,edit:(JsonObject)->Boolean){
     val item=data.blocks[index]
     val meta=item.schedule
     var targets by remember{mutableStateOf<List<JsonObject>>(emptyList())}
     var source by remember{mutableStateOf(data)}
     fun start(group:List<JsonObject>){source=data;targets=group}
     fun apply(value:JsonObject?)=source==data && edit(data.withBlocks(data.blocks.map{if(it in targets)it.scheduled(value) else it}))
-    Action(Icons.Outlined.Flag,if(meta==null)"Promote to task" else "Edit task",if(meta==null) Soft else Mint){start(listOf(item))}
-    if(data.blocks.getOrNull(index-1)?.text("kind")!="core.check"){
+    if (!bulk) Action(Icons.Outlined.Flag,if(meta==null)"Promote to task" else "Edit task",if(meta==null) Soft else Mint){start(listOf(item))}
+    if(bulk && data.blocks.getOrNull(index-1)?.text("kind")!="core.check"){
         val group=data.blocks.drop(index).takeWhile{it.text("kind")=="core.check"&&it.editable}.filter{it.schedule==null&&it.words.isNotBlank()}
         if(group.size>1)OutlinedButton({start(group)}){Text("Promote all ("+group.size+")")}
     }
@@ -119,5 +119,26 @@ internal fun localMinute(instant:String, zone:ZoneId=ZoneId.systemDefault()) =
         val existing=targets.singleOrNull()?.schedule
         ScheduleDialog(if(existing==null)"Promote to tasks" else "Edit task",existing?:buildJsonObject{},targets.joinToString("\n"){it.words},
             demote=if(existing==null)null else { {if(apply(null))targets=emptyList()} },close={targets=emptyList()}){value,_->apply(value)}
+    }
+}
+
+@Composable private fun ScheduleField(label: String, value: String, includeTime: Boolean, update: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val initial = runCatching { LocalDate.parse(value.substringBefore(' ')) }.getOrDefault(LocalDate.now())
+    val time = runCatching { LocalTime.parse(value.substringAfter(' ')) }.getOrDefault(LocalTime.of(9, 0))
+    OutlinedButton({
+        android.app.DatePickerDialog(context, { _, year, month, day ->
+            val date = LocalDate.of(year, month + 1, day).toString()
+            if (includeTime) {
+                android.app.TimePickerDialog(context, { _, hour, minute ->
+                    update("$date ${LocalTime.of(hour, minute)}")
+                }, time.hour, time.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
+            } else update(date)
+        }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
+    }, Modifier.fillMaxWidth(), shape = shape) {
+        Icon(if (includeTime) Icons.Outlined.AccessTime else Icons.Outlined.CalendarMonth, null)
+        Text(label, Modifier.padding(start = 8.dp))
+        Spacer(Modifier.weight(1f))
+        Text(if (value.isBlank()) "Choose" else shortDate(initial.toString()) + if (includeTime) " · $time" else "", color = Ink)
     }
 }
