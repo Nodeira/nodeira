@@ -1,3 +1,10 @@
+# [1.25.0](https://github.com/Nodeira/nodeira/compare/v1.24.1...v1.25.0) (2027-01-02)
+
+
+### Features
+
+* **android:** update the workspace, editor, canvas and account settings ([#74](https://github.com/Nodeira/nodeira/issues/74)) ([f4d60e4](https://github.com/Nodeira/nodeira/commit/f4d60e48f9dd31de34e7ba5cdad7890fd6e4078c))
+
 # [1.24.0](https://github.com/Nodeira/nodeira/compare/v1.23.1...v1.24.0) (2026-09-04)
 
 
