@@ -664,6 +664,9 @@ async function exercise(browser) {
   assert.equal(await first.textContent(),"After lost acknowledgement");
   const clone = await browser.newPage();
   await clone.goto(base);
+  // A fresh profile installs its own worker. Wait for the welcome layout
+  // to settle before clicking the recovery disclosure, as on first launch.
+  await clone.getByText(/Offline ready/).waitFor();
   await openLocal(clone);
   await clone.setInputFiles("#tar",archive);
   await clone.click("#restoreVault",{timeout:10000});
